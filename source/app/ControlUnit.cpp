@@ -16,10 +16,35 @@ namespace
         20    // Anzahl nötiger Überschreitungen
     };
 
-    ControlUnit controlUnit{config};
     UartTransport uartTransport{huart2};
-    uint16_t pendingResponse = 0;
-    bool responsePending = false;
+    ControlUnit controlUnit{config, uartTransport};
+    MoxaWords request{};
+    MoxaFrameEncoder reply;
+    uint8_t requestIndex = 0;
+    TxPriority replyPriority = TxPriority::NORMAL;
+
+    bool processRequest()
+    {
+        if (requestIndex == request.count)
+        {
+            if (!uartTransport.tryReceiveFrame(request))
+                return false;
+
+            requestIndex = 0;
+            reply.begin(request.count);
+            replyPriority = TxPriority::NORMAL;
+        }
+
+        // Revisit the rail watchdog and current sensor between command words.
+        const uint16_t command = request.words[requestIndex++];
+        if (command == 0x2000 || command == 0xF000 || command == 0xFFFF)
+            replyPriority = TxPriority::CRITICAL;
+        reply.append(controlUnit.handleCommand(command));
+
+        if (requestIndex == request.count)
+            uartTransport.sendFrame(reply, replyPriority);
+        return true;
+    }
 }
 
 void ControlUnit_Init(void)
@@ -28,26 +53,17 @@ void ControlUnit_Init(void)
         Error_Handler();
 
     HAL_NVIC_SetPriority(USART2_IRQn, 2, 0);
-    if (uartTransport.init() != HAL_OK)
-        Error_Handler();
+    uartTransport.init();
 }
 
 void ControlUnit_Tick(void)
 {
     controlUnit.tick();
 
-    if (!responsePending)
-    {
-        uint16_t request;
-        if (!uartTransport.tryRecieveWord(&request))
-            return;
+    if (!processRequest())
+        controlUnit.tickDebug();
 
-        pendingResponse = controlUnit.handleCommand(request);
-        responsePending = true;
-    }
-
-    if (uartTransport.trySendWord(pendingResponse))
-        responsePending = false;
+    uartTransport.tick();
 }
 
 extern "C" void TIM2_IRQHandler(void)
@@ -55,36 +71,26 @@ extern "C" void TIM2_IRQHandler(void)
     controlUnit.onRailTimerInterrupt();
 }
 
-/**
- * @brief Übergibt ein vollständiges USART2-Wort an den UART-Transport.
- * @param[in,out] uart HAL-Handle der UART, die den Interrupt ausgelöst hat.
- */
 extern "C" void HAL_UART_RxCpltCallback(UART_HandleTypeDef *uart)
 {
-    if (uart == &huart2 && HAL_UART_GetError(uart) == HAL_UART_ERROR_NONE)
-    {
-        if (uartTransport.onRecieveComplete() != HAL_OK)
-            HAL_UART_AbortReceive(uart);
-    }
+    if (uart == &huart2)
+        uartTransport.onReceiveComplete();
 }
 
-/**
- * @brief Gibt den Sendepuffer frei, wenn USART2 die Antwort gesendet hat.
- * @param[in] uart HAL-Handle der UART, die den Interrupt ausgelöst hat.
- */
 extern "C" void HAL_UART_TxCpltCallback(UART_HandleTypeDef *uart)
 {
     if (uart == &huart2)
         uartTransport.onTransmitComplete();
 }
 
-/**
- * @brief Stoppt den USART2-Empfang nach einem UART-Fehler.
- * @param[in,out] uart HAL-Handle der betroffenen UART.
- * @note Die Kommunikation muss danach an beiden Enden neu synchronisiert werden.
- */
+extern "C" void HAL_UART_AbortTransmitCpltCallback(UART_HandleTypeDef *uart)
+{
+    if (uart == &huart2)
+        uartTransport.onAbortTransmitComplete();
+}
+
 extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart)
 {
     if (uart == &huart2)
-        HAL_UART_AbortReceive(uart);
+        uartTransport.onError();
 }

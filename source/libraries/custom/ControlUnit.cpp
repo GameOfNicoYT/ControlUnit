@@ -4,20 +4,37 @@
 
 namespace
 {
-constexpr uint16_t sampleInterval_us = 400;
-constexpr uint16_t sampleOffset_us = 20;
-constexpr uint16_t maxCompareLatency_us = 15;
-static_assert(sampleInterval_us % SignalGenerator::halfBit_us == 0);
-static_assert(maxCompareLatency_us < sampleOffset_us);
+    constexpr uint16_t sampleInterval_us = 400;
+    constexpr uint16_t sampleOffset_us = 20;
+    constexpr uint16_t maxCompareLatency_us = 15;
+    static_assert(sampleInterval_us % SignalGenerator::halfBit_us == 0);
+    static_assert(maxCompareLatency_us < sampleOffset_us);
 
-uint16_t elapsedSince(uint16_t compare)
-{
-    return static_cast<uint16_t>(TIM2->CNT - compare);
-}
+    uint16_t elapsedSince(uint16_t compare)
+    {
+        return static_cast<uint16_t>(TIM2->CNT - compare);
+    }
+    uint8_t faultCode(RailPowerState state)
+    {
+        switch (state)
+        {
+        case RailPowerState::OFF:
+        case RailPowerState::ON:
+            return 0;
+        case RailPowerState::SHORT_CIRCUIT:
+            return 1;
+        case RailPowerState::FAULT:
+            return 2;
+        case RailPowerState::COMMUNICATION_TIMEOUT:
+            return 3;
+        }
+        return 0xFF;
+    }
 }
 
-ControlUnit::ControlUnit(const ControlUnitConfig &config)
-    : currentSensor_(config.trackShunt_mOhm,
+ControlUnit::ControlUnit(const ControlUnitConfig &config, UartTransport &transport)
+    : dev_(transport),
+      currentSensor_(config.trackShunt_mOhm,
                      config.supplyShunt_mOhm,
                      config.trackGain,
                      config.supplyGain,
@@ -114,6 +131,7 @@ bool ControlUnit::startRailSignal()
     if (rail_.state() == RailPowerState::OFF)
     {
         detector_.reset();
+        hasHighTrackSample_ = false;
         signalGenerator_.reset();
         nextSignalStep_ = signalGenerator_.nextTimedLevel();
         rail_.enable();
@@ -142,6 +160,7 @@ void ControlUnit::tick()
         heartbeatReceived_ = false;
         stopRailSignal();
         rail_.onCommunicationTimeout();
+        return;
     }
 
     uint32_t current_mA;
@@ -154,6 +173,35 @@ void ControlUnit::tick()
         stopRailSignal();
         rail_.onShortCircuit();
     }
+
+    if (level == RailLevel::HIGH)
+    {
+        lastHighTrackCurrent_mA_ = current_mA;
+        lastHighTrackSampleAt_ms_ = HAL_GetTick();
+        hasHighTrackSample_ = true;
+    }
+}
+
+void ControlUnit::tickDebug()
+{
+    const uint32_t now = HAL_GetTick();
+    if (!dev_.isDue(now))
+    {
+        dev_.advanceFullDebug();
+        return;
+    }
+
+    const auto state = rail_.state();
+    const DebugTelemetry telemetry{
+        static_cast<uint8_t>(state),
+        faultCode(state),
+        state == RailPowerState::ON && hasHighTrackSample_ &&
+            now - lastHighTrackSampleAt_ms_ < 50,
+        currentSensor_.hasValidSupplySample(),
+        lastHighTrackCurrent_mA_,
+        currentSensor_.supplyCurrent_mA()
+    };
+    dev_.send(telemetry, now);
 }
 
 void ControlUnit::Req_ResetFault()
@@ -167,13 +215,14 @@ void ControlUnit::Req_ResetFault()
 uint16_t ControlUnit::handleCommand(uint16_t word)
 {
     constexpr uint16_t ack = 0x3000;
+    constexpr uint16_t changed = 0x30FF;
     constexpr uint16_t unknownCommand = 0x3001;
     constexpr uint16_t invalidArgument = 0x3002;
     constexpr uint16_t invalidState = 0x3003;
 
     switch (word >> 12)
     {
-    case 0x0: // Communication
+    case 0x0:               // Communication
         if (word == 0x0100) // RUN_KEEPALIVE
         {
             lastHeartbeat_ms_ = HAL_GetTick();
@@ -188,20 +237,13 @@ uint16_t ControlUnit::handleCommand(uint16_t word)
         if (!railPowerRequested && word != 0x1100)
             return invalidArgument;
 
-        switch (rail_.state())
-        {
-        case RailPowerState::OFF:
-            return railPowerRequested ? 0x4000 : 0x4100;
-        case RailPowerState::ON:
-            return railPowerRequested ? 0x4001 : 0x4100;
-        case RailPowerState::SHORT_CIRCUIT:
-            return railPowerRequested ? 0x4002 : 0x4101;
-        case RailPowerState::FAULT:
-            return railPowerRequested ? 0x4002 : 0x4102;
-        case RailPowerState::COMMUNICATION_TIMEOUT:
-            return railPowerRequested ? 0x4002 : 0x4103;
-        }
-        return invalidState;
+        const auto state = rail_.state();
+        const uint8_t fault = faultCode(state);
+        if (fault == 0xFF)
+            return invalidState;
+        if (!railPowerRequested)
+            return 0x4100 | fault;
+        return fault != 0 ? 0x4002 : (state == RailPowerState::ON ? 0x4001 : 0x4000);
     }
 
     case 0x2: // SET_STATUS
@@ -219,7 +261,15 @@ uint16_t ControlUnit::handleCommand(uint16_t word)
 
             return startRailSignal() ? ack : invalidState;
         }
-        return invalidArgument;
+        if (word == 0x2A00)
+            dev_.setMode(DebugMode::PARTIAL_DEBUG, HAL_GetTick());
+        else if (word == 0x2AFA)
+            dev_.setMode(DebugMode::FULL_DEBUG, HAL_GetTick());
+        else if (word == 0x2AFF)
+            dev_.setMode(DebugMode::NO_DEBUG, HAL_GetTick());
+        else
+            return invalidArgument;
+        return changed;
 
     case 0xA: // SEND_CAR_COMMAND
     {
@@ -235,20 +285,20 @@ uint16_t ControlUnit::handleCommand(uint16_t word)
         const bool accepted = rail_.state() == RailPowerState::ON &&
                               signalGenerator_.setCarCommand(address, speed, laneChange != 0);
         __set_PRIMASK(previousMask);
-        return accepted ? ack : invalidState;
+        return accepted ? changed : invalidState;
     }
 
     case 0xF:
         if (word == 0xF000) // RESET_ERROR
         {
             Req_ResetFault();
-            return ack;
+            return changed;
         }
         if (word == 0xFFFF) // ENTER_ERROR_MODE
         {
             stopRailSignal();
             rail_.setFault();
-            return ack;
+            return changed;
         }
         return unknownCommand;
 

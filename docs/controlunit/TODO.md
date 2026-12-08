@@ -27,8 +27,8 @@ Stand: 24. November 2026. Hardwaremessungen stehen noch aus.
 
 ## USART2 und MOXA-Protokoll
 
-- [x] USART2-Empfang per Interrupt starten und vollständige Wörter für die Hauptschleife bereitstellen.
-- [x] Wörter in `ControlUnit_Tick()` abholen, `INIT` verarbeiten und Antworten über USART2 senden.
+- [x] USART2-Empfang per Interrupt mit Ringpuffer und MOXA-Framedecoder verbinden.
+- [x] MOXA-Kommandos in `ControlUnit_Tick()` verarbeiten und Antworten sowie Debugframes über die priorisierte USART2-TX-DMA-Queue senden.
 - [x] Bahnstatus, Fehlerstatus, Bahnfreigabe, Fehlerquittierung und Betriebs-Heartbeat in `ControlUnit::handleCommand()` verarbeiten.
 - [x] Fahrbefehle an die Carrera-Signalerzeugung übergeben.
 - [ ] Heartbeat, lokale Abschaltung und Wiederanlauf auf der SPS implementieren.

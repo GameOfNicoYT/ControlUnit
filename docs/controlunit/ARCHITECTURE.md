@@ -47,16 +47,15 @@ Das generierte main.c initialisiert GPIO, ADC, USART2 und TIM2, ruft danach Cont
 
 ## USART2-Kommunikation über den Moxa
 
-Der Moxa verbindet Ethernet mit RS232. Der STM32 sendet und empfängt Bytes über USART2 (115200 Baud, 8N1). Das Datenformat steht in [MOXA.md](MOXA.md).
+Der Moxa überträgt Bytes zwischen Ethernet und der seriellen Schnittstelle. USART2 arbeitet mit 115200 Baud und 8N1. Befehle, Antworten und Debugdaten verwenden denselben Frame aus SOF, Länge, Nutzdaten und CRC. Byte-Stuffing hält die Startmarkierung im Datenstrom eindeutig. Das Wire-Format steht in [MOXA.md](MOXA.md).
 
-1. CubeMX initialisiert `huart2`, aktiviert den USART2-Interrupt und erzeugt `USART2_IRQHandler()`. `ControlUnit_Init()` setzt die USART2-Priorität auf 2, damit TIM2 und ADC-DMA Vorrang haben. Nach erfolgreichem Start der Bahnüberwachung und des UART-Empfangs beginnt die Hauptschleife. Die Bahn startet in `OFF`.
-2. Nach dem zweiten Byte meldet `HAL_UART_RxCpltCallback()` den Empfang an `UartTransport`. Der Transport speichert das Wort und startet den nächsten Empfang. Das höherwertige Byte kommt zuerst.
-3. `ControlUnit_Tick()` in `source/app/ControlUnit.cpp` prüft erst die Bahn und holt dann höchstens einen UART-Befehl ab. `ControlUnit::handleCommand()` in `source/libraries/custom/ControlUnit.cpp` verarbeitet ihn und liefert das Antwortwort. Hier kommen weitere Befehle dazu.
-4. `UartTransport::trySendWord()` startet die Antwort ohne Wartezeit. Ist der UART noch belegt, bleibt die Antwort für den nächsten Durchlauf vorgemerkt. `HAL_UART_TxCpltCallback()` gibt den Sendepuffer wieder frei. Die HAL-Callbacks stehen in `source/app/ControlUnit.cpp`.
+Die Anwendung bindet genau einen `UartTransport` an `huart2`. Der Transport besitzt die TXQueue, und `DevMode` benutzt dieselbe Instanz über eine Referenz. Der USART2-Interrupt legt RX-Bytes in einen Ringpuffer und aktiviert den nächsten Empfang. Ein markierter Datenverlust oder eine Bytepause verhindert, dass der Decoder Daten über diese Lücke hinweg zusammensetzt.
 
-Der Transport hält ein vollständiges Wort zur Abholung bereit. Trifft vorher ein weiteres ein, bleibt das ältere Wort erhalten. Die SPS wartet laut Protokoll die Antwort ab, bevor sie den nächsten Befehl sendet. `INIT` (`00 00`) bestätigt die Kommunikation. Status, Bahnfreigabe und Fehlerquittierung folgen dem [MOXA-Protokoll](MOXA.md). Der Betriebs-Heartbeat der SPS wird alle 250 ms erwartet. Wenn er nach dem ersten Empfang für 1000 ms ausbleibt, sperrt der STM32 den Bahnausgang. Statusabfragen aktualisieren den Watchdog nicht.
+`ControlUnit_Tick()` prüft zuerst den Betriebs-Heartbeat und die Bahnprobe. Die Hauptschleife verarbeitet je Durchlauf höchstens 16 RX-Bytes und ein Befehlswort. Sie reicht nur Wörter aus einem vollständigen, CRC-geprüften Frame an `ControlUnit::handleCommand()` weiter. Die Antwort entsteht schrittweise und wird als ganzer Frame in die TXQueue kopiert. Debugdaten laufen über dieselbe Queue.
 
-Nach einem UART-Empfangsfehler oder einem fehlgeschlagenen Empfangsneustart wird der Empfang abgebrochen. Weil das 2-Byte-Format keine Startmarkierung hat, müssen beide Seiten bei einem Fehler neu synchronisiert werden. Die Firmware bietet dafür derzeit einen Neustart der ControlUnit.
+USART2-TX verwendet DMA1 Channel 4 im Normalmodus. Die Anwendung gibt einen TX-Puffer erst nach dem UART-Abschluss oder dem bestätigten TX-Abbruch frei. USART2 und TX-DMA laufen mit NVIC-Priorität 2. TIM2 und ADC-DMA behalten ihre höheren Prioritäten. Die Bahnüberwachung und Abschaltung laufen auch weiter, wenn UART-Empfang oder Versand ausfallen.
+
+Der Betriebs-Heartbeat der SPS wird alle 250 ms erwartet. Nach dem ersten Heartbeat sperrt der STM32 den Bahnausgang, wenn 1000 ms ohne weiteren Heartbeat vergehen. Statusabfragen aktualisieren den Watchdog nicht.
 
 ## Carrera-Signal, Timing und Schutz
 

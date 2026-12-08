@@ -1,4 +1,5 @@
 #include "ControlUnit.h"
+#include "Communication/MoxaFrame.h"
 #include "adc.h"
 #include "tim.h"
 #include "usart.h"
@@ -22,7 +23,11 @@ uint32_t now_us = 0;
 uint32_t interruptMask = 0;
 uint8_t *rx = nullptr;
 const uint8_t *tx = nullptr;
+uint16_t txSize = 0;
+bool txBusy = false;
+uint16_t testTrackAdc = 0;
 uint16_t *adcBuffer = nullptr;
+DMA_HandleTypeDef uartDma{};
 
 void require(bool condition, const char *message)
 {
@@ -67,22 +72,48 @@ private:
     uint16_t word_ = 0;
 };
 
-void sendWord(uint16_t request, uint16_t expected)
+void feed(const std::vector<uint16_t> &words, bool corrupt = false)
 {
-    require(rx != nullptr && tx == nullptr, "UART was not ready for a request");
-    rx[0] = static_cast<uint8_t>(request >> 8);
-    rx[1] = static_cast<uint8_t>(request);
-    rx = nullptr;
-    HAL_UART_RxCpltCallback(&huart2);
-    ControlUnit_Tick();
+    MoxaFrameEncoder encoder;
+    require(encoder.begin(static_cast<uint8_t>(words.size())), "Invalid test request");
+    for (uint16_t word : words)
+        require(encoder.append(word), "Could not encode test request");
+
+    for (uint16_t index = 0; index < encoder.size(); ++index)
+    {
+        require(rx != nullptr, "UART was not ready for a request");
+        *rx = encoder.data()[index];
+        if (corrupt && index == encoder.size() - 1)
+            *rx ^= 1;
+        rx = nullptr;
+        huart2.RxState = HAL_UART_STATE_READY;
+        HAL_UART_RxCpltCallback(&huart2);
+    }
+}
+
+std::vector<uint16_t> readReply()
+{
     require(tx != nullptr, "No UART reply");
-    const uint16_t response = static_cast<uint16_t>((tx[0] << 8) | tx[1]);
-    if (response != expected)
-        std::cerr << std::hex << "Request 0x" << request << ", expected 0x" << expected
-                  << ", received 0x" << response << '\n';
-    require(response == expected, "Unexpected UART reply");
+    MoxaFrameDecoder decoder;
+    MoxaWords response{};
+    for (uint16_t index = 0; index < txSize; ++index)
+    {
+        const bool valid = decoder.push(tx[index], response);
+        require(valid == (index == txSize - 1), "UART reply was not exactly one complete frame");
+    }
     tx = nullptr;
     HAL_UART_TxCpltCallback(&huart2);
+    return {response.words, response.words + response.count};
+}
+
+void sendWord(uint16_t request, uint16_t expected)
+{
+    feed({request});
+    ControlUnit_Tick();
+    const auto response = readReply();
+    if (response != std::vector<uint16_t>{expected})
+        std::cerr << std::hex << "Request 0x" << request << ", expected 0x" << expected << '\n';
+    require(response == std::vector<uint16_t>{expected}, "Unexpected UART reply");
 }
 
 void runUntil(uint32_t time_ms, PacketCapture &capture)
@@ -109,7 +140,8 @@ void runUntil(uint32_t time_ms, PacketCapture &capture)
             capture.record((gpio.levels & GPIO_PIN_8) != 0, static_cast<uint16_t>(timer.CCR1 - now_us));
         if (sample)
         {
-            adcBuffer[0] = adcBuffer[1] = 0;
+            adcBuffer[0] = 0;
+            adcBuffer[1] = testTrackAdc;
             HAL_ADC_ConvCpltCallback(&hadc);
         }
         ControlUnit_Tick();
@@ -123,7 +155,7 @@ void runUntil(uint32_t time_ms, PacketCapture &capture)
 GPIO_TypeDef *const GPIOA = &gpio;
 RCC_TypeDef *const RCC = &rcc;
 TIM_TypeDef *const TIM2 = &timer;
-UART_HandleTypeDef huart2;
+UART_HandleTypeDef huart2{&uartDma};
 ADC_HandleTypeDef hadc;
 TIM_HandleTypeDef htim2{{15, UINT16_MAX}, &timer};
 
@@ -174,47 +206,57 @@ HAL_StatusTypeDef HAL_ADC_Start_DMA(ADC_HandleTypeDef *, uint32_t *data, uint32_
 
 HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *handle, uint8_t *data, uint16_t size)
 {
-    if (handle != &huart2 || size != 2 || rx != nullptr)
+    if (handle != &huart2 || size != 1 || rx != nullptr)
         return HAL_ERROR;
     rx = data;
+    handle->RxState = HAL_UART_STATE_BUSY_RX;
+    handle->ErrorCode = HAL_UART_ERROR_NONE;
     return HAL_OK;
 }
 
-HAL_StatusTypeDef HAL_UART_Transmit_IT(UART_HandleTypeDef *handle, const uint8_t *data, uint16_t size)
+HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *handle, const uint8_t *data, uint16_t size)
 {
-    if (handle != &huart2 || size != 2 || tx != nullptr)
+    if (handle != &huart2 || size < 7 || tx != nullptr)
         return HAL_ERROR;
+    if (txBusy)
+        return HAL_BUSY;
     tx = data;
+    txSize = size;
     return HAL_OK;
 }
 
-uint32_t HAL_UART_GetError(UART_HandleTypeDef *) { return HAL_UART_ERROR_NONE; }
-HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *)
-{
-    rx = nullptr;
-    return HAL_OK;
-}
+uint32_t HAL_UART_GetError(UART_HandleTypeDef *handle) { return handle->ErrorCode; }
+HAL_StatusTypeDef HAL_UART_AbortTransmit_IT(UART_HandleTypeDef *) { return HAL_ERROR; }
 
 int main()
 {
     ControlUnit_Init();
 
     sendWord(0x0000, 0x3000);
+    feed({0xFFFF}, true);
+    ControlUnit_Tick();
+    require(tx == nullptr, "Corrupted command received a reply");
     sendWord(0x1000, 0x4000);
     sendWord(0x2001, 0x3003);
     sendWord(0xA351, 0x3003);
-    sendWord(0x0100, 0x3000);
-    sendWord(0x2001, 0x3000);
+    feed({0x0100, 0x2001, 0x1000});
+    ControlUnit_Tick();
+    require(tx == nullptr, "Batch replied before handling all words");
+    ControlUnit_Tick();
+    require(tx == nullptr, "Batch replied before handling all words");
+    ControlUnit_Tick();
+    require(readReply() == std::vector<uint16_t>{0x3000, 0x3000, 0x4001},
+            "Batch response did not preserve command order");
     sendWord(0xA651, 0x3002);
-    sendWord(0xA351, 0x3000);
-    sendWord(0xA070, 0x3000);
+    sendWord(0xA351, 0x30FF);
+    sendWord(0xA070, 0x30FF);
 
     PacketCapture capture;
     runUntil(250, capture);
     require(capture.cars[3] == std::vector<uint16_t>{0x2CA, 0x2EA, 0x2EA},
                            "A single UART command must repeat speed and pulse lane change once");
     sendWord(0x0100, 0x3000);
-    sendWord(0xA390, 0x3000);
+    sendWord(0xA390, 0x30FF);
 
     runUntil(500, capture);
     require(capture.cars[3].back() == 0x2F2,
@@ -233,7 +275,7 @@ int main()
     sendWord(0x1100, 0x4103);
     sendWord(0x0100, 0x3000);
     sendWord(0x2001, 0x3003);
-    sendWord(0xF000, 0x3000);
+    sendWord(0xF000, 0x30FF);
     sendWord(0x2001, 0x3000);
 
     PacketCapture restarted;
@@ -243,4 +285,81 @@ int main()
                            "Re-enabling must restart all cars at speed zero");
     sendWord(0x2000, 0x3000);
     sendWord(0x1000, 0x4000);
+
+    feed(std::vector<uint16_t>(Moxa::maxWordCount, 0x1000));
+    for (unsigned tick = 0; tick < 96 && tx == nullptr; ++tick)
+        ControlUnit_Tick();
+    require(readReply() == std::vector<uint16_t>(Moxa::maxWordCount, 0x4000),
+            "Maximum-size command batch did not produce a matching reply");
+
+    sendWord(0x2001, 0x3000);
+    txBusy = true;
+    for (unsigned i = 0; i < 16; ++i)
+    {
+        feed({0x1000});
+        ControlUnit_Tick();
+    }
+    feed({0xFFFF});
+    ControlUnit_Tick();
+    require(gpio.levels == 0 && (timer.DIER & TIM_IT_CC1) == 0,
+            "A critical shutdown depended on UART availability");
+    txBusy = false;
+    ControlUnit_Tick();
+    require(readReply() == std::vector<uint16_t>{0x30FF}, "Critical reply did not use the reserved slot");
+    for (unsigned i = 0; i < 11; ++i)
+    {
+        ControlUnit_Tick();
+        require(readReply() == std::vector<uint16_t>{0x4001}, "Normal queue content changed");
+    }
+    sendWord(0x1100, 0x4102);
+    sendWord(0xF000, 0x30FF);
+    sendWord(0x2001, 0x3000);
+    txBusy = true;
+    feed({0x1000});
+    ControlUnit_Tick();
+    testTrackAdc = 4095;
+    PacketCapture overload;
+    runUntil(1375, overload);
+    require(gpio.levels == 0 && (timer.DIER & TIM_IT_CC1) == 0,
+            "Short circuit did not shut down the rail under UART load");
+    txBusy = false;
+    ControlUnit_Tick();
+    require(readReply() == std::vector<uint16_t>{0x4001}, "Pending TX was lost after HAL_BUSY");
+    sendWord(0x1100, 0x4101);
+    sendWord(0xF000, 0x30FF);
+
+    sendWord(0x2A00, 0x30FF);
+    adcBuffer[0] = 3000;
+    HAL_ADC_ConvCpltCallback(&hadc);
+    now_us += 250000;
+    ControlUnit_Tick();
+    require(readReply() == std::vector<uint16_t>{0xF200}, "Partial short format is wrong");
+    ControlUnit_Tick();
+    require(readReply() == std::vector<uint16_t>{0xF100}, "Partial fault status is wrong");
+    ControlUnit_Tick();
+    const auto current = readReply();
+    require(current.size() == 2 && current[0] == 0xFF40 && current[1] > 0xFF,
+            "Partial long format is wrong");
+    ControlUnit_Tick();
+    require(readReply() == std::vector<uint16_t>{0xF701}, "Partial uptime is wrong");
+    ControlUnit_Tick();
+    require(readReply() == std::vector<uint16_t>{0xFE60, 1}, "Partial extended format is wrong");
+
+    now_us = 4097000000U;
+    sendWord(0xF000, 0x30FF);
+    sendWord(0x2AFA, 0x30FF);
+    now_us += 100000;
+    for (unsigned tick = 0; tick < 10 && tx == nullptr; ++tick)
+        ControlUnit_Tick();
+    const auto full = readReply();
+    require(full.size() >= 4 && full[0] == 0xFFF2 && full[1] == 0 && full[2] == 0x1000 &&
+            full.back() == 0xFFFF, "Full debug sequence was not sent as one frame");
+    const std::vector<uint16_t> uptime{0xF700, 0x1001};
+    require(std::search(full.begin(), full.end(), uptime.begin(), uptime.end()) != full.end(),
+            "Full 24-bit entry missing");
+    require(std::find(full.begin(), full.end(), 0xFE60) != full.end(), "Full extended entry missing");
+    sendWord(0x2AFF, 0x30FF);
+    now_us += 250000;
+    ControlUnit_Tick();
+    require(tx == nullptr, "Developer mode did not stop sending");
 }

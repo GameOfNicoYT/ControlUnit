@@ -4,6 +4,7 @@
 
 #include "stm32l0xx_hal.h"
 
+#include "Communication/DevMode.h"
 #include "Rails/CurrentSensors.h"
 #include "Rails/RailPower.h"
 #include "Rails/RailShortCircuitDetector.h"
@@ -31,7 +32,7 @@ public:
      * @brief Erstellt die ControlUnit mit den Parametern der Bahnüberwachung.
      * @param[in] config Messparameter und Grenzwerte für Stromsensor und Kurzschlussdetektor.
      */
-    explicit ControlUnit(const ControlUnitConfig& config);
+    ControlUnit(const ControlUnitConfig &config, UartTransport &transport);
 
     /**
      * @brief Initialisiert die Bahn im Zustand OFF und startet die Stromüberwachung.
@@ -47,6 +48,7 @@ public:
      * @pre init() wurde erfolgreich abgeschlossen.
      */
     void tick();
+    void tickDebug();
 
     /// @brief Verarbeitet Signal- und Strommess-Compare von TIM2.
     void onRailTimerInterrupt();
@@ -71,6 +73,7 @@ private:
     bool startRailSignal();
     void stopRailSignal();
 
+    DevMode dev_;
     RailPower rail_;
     SignalGenerator signalGenerator_;
     SignalGenerator::TimedLevel nextSignalStep_{};
@@ -78,4 +81,7 @@ private:
     RailShortCircuitDetector detector_;
     uint32_t lastHeartbeat_ms_ = 0;
     bool heartbeatReceived_ = false;
+    bool hasHighTrackSample_ = false;
+    uint32_t lastHighTrackSampleAt_ms_ = 0;
+    uint32_t lastHighTrackCurrent_mA_ = 0;
 };
