@@ -32,7 +32,7 @@ public:
      * @brief Erstellt die ControlUnit mit den Parametern der Bahnüberwachung.
      * @param[in] config Messparameter und Grenzwerte für Stromsensor und Kurzschlussdetektor.
      */
-    ControlUnit(const ControlUnitConfig &config, UartTransport &transport);
+    ControlUnit(const ControlUnitConfig &config, const UartTransport &moxa, TXQueue &debugTx);
 
     /**
      * @brief Initialisiert die Bahn im Zustand OFF und startet die Stromüberwachung.

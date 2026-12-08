@@ -238,7 +238,9 @@ void testQueue(UART_HandleTypeDef &uart)
     transmitStatus = HAL_OK;
     queue.tick();
     require(transmitBuffer != nullptr && *transmitBuffer == normal, "Hard start error blocked the queue");
-    queue.onTxError();
+    uart.hdmatx->ErrorCode = HAL_DMA_ERROR_TE;
+    queue.onUartError(HAL_UART_ERROR_DMA);
+    uart.hdmatx->ErrorCode = 0;
     queue.tick();
     require(abortAttempts == 1, "DMA error did not initiate abort");
     require(queue.addQueue(TxPriority::CRITICAL, &urgent, 1), "Cannot queue during an abort");

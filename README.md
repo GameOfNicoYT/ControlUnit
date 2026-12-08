@@ -13,6 +13,22 @@ CubeMX über `source/libraries/core/ControlUnit.ioc` öffnen. Änderungen an gen
 
 In VS Code den Projektstamm öffnen; CMake Tools verwendet `source/libraries/core` als Quellverzeichnis. Mit `cmake --preset Debug -S source/libraries/core` und `cmake --build build/Debug` aus dem Projektstamm bauen. Arm GNU Toolchain und Ninja müssen im PATH verfügbar sein.
 
+## Firmware für v1 und v2
+
+| CMake-Preset | USART2 (PA2/PA3) | USART1 (PA9) |
+| --- | --- | --- |
+| `Debug` | MOXA und Debug | |
+| `Debug-v2` | MOXA | Debug, TX-only |
+
+Für v2 im Projektstamm bauen.
+
+```sh
+cmake --preset Debug-v2 -S source/libraries/core
+cmake --build build/Debug-v2
+```
+
+Die v2-Firmware liegt unter `build/Debug-v2/ControlUnit.elf`. Für eigene CMake-Builds schaltet `-DCONTROLUNIT_DEBUG_USART1=ON` den Debug-Ausgang auf USART1. Für den Anschluss kommt PA9 an RX eines 3,3-V-UART-Adapters, mit gemeinsamer Masse und 115200 Baud, 8N1. Der Debugmodus wird weiterhin per MOXA-Befehl aktiviert. Das Binärformat steht in [MOXA.md](docs/controlunit/MOXA.md).
+
 ## Automatische Builds und Tests
 
 GitHub Actions baut die Debug-Firmware bei Pushes auf `master` und bei Pull Requests gegen `master`. Im jeweiligen Lauf unter **Actions → ControlUnit CI** enthält das Artefakt **ControlUnit-Debug** die Dateien `ControlUnit.elf` und `ControlUnit.map`. Das Build-Log zeigt die Belegung von Flash und RAM.

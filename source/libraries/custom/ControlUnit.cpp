@@ -32,8 +32,8 @@ namespace
     }
 }
 
-ControlUnit::ControlUnit(const ControlUnitConfig &config, UartTransport &transport)
-    : dev_(transport),
+ControlUnit::ControlUnit(const ControlUnitConfig &config, const UartTransport &moxa, TXQueue &debugTx)
+    : dev_(moxa, debugTx),
       currentSensor_(config.trackShunt_mOhm,
                      config.supplyShunt_mOhm,
                      config.trackGain,

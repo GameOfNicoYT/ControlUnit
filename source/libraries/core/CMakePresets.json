@@ -14,7 +14,15 @@
             "name": "Debug",
             "inherits": "default",
             "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "Debug"
+                "CMAKE_BUILD_TYPE": "Debug",
+                "CONTROLUNIT_DEBUG_USART1": "OFF"
+            }
+        },
+        {
+            "name": "Debug-v2",
+            "inherits": "Debug",
+            "cacheVariables": {
+                "CONTROLUNIT_DEBUG_USART1": "ON"
             }
         },
         {
@@ -43,6 +51,10 @@
         {
             "name": "Debug",
             "configurePreset": "Debug"
+        },
+        {
+            "name": "Debug-v2",
+            "configurePreset": "Debug-v2"
         },
         {
             "name": "RelWithDebInfo",

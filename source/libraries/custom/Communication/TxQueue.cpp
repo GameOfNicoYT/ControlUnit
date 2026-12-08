@@ -88,6 +88,22 @@ bool TXQueue::addQueue(TxPriority priority,
     return true;
 }
 
+bool TXQueue::sendFrame(const MoxaFrameEncoder &frame, TxPriority priority)
+{
+    return addQueue(priority, frame.data(), frame.size());
+}
+
+bool TXQueue::sendWords(const uint16_t *words, uint8_t count, TxPriority priority)
+{
+    MoxaFrameEncoder frame;
+    if (words == nullptr || !frame.begin(count))
+        return false;
+
+    for (uint8_t i = 0; i < count; ++i)
+        frame.append(words[i]);
+    return sendFrame(frame, priority);
+}
+
 void TXQueue::removeNextFrame()
 {
     for (uint8_t i = 1; i < pendingCount_; ++i)
@@ -157,9 +173,12 @@ void TXQueue::onTxComplete()
     txComplete_ = true;
 }
 
-void TXQueue::onTxError()
+void TXQueue::onUartError(uint32_t error)
 {
-    txError_ = true;
+    // The UART can retain its DMA error bit after a failed transfer start.
+    if ((error & HAL_UART_ERROR_DMA) != 0 && uart_.hdmatx != nullptr &&
+        (HAL_DMA_GetError(uart_.hdmatx) & HAL_DMA_ERROR_TE) != 0)
+        txError_ = true;
 }
 
 void TXQueue::onAbortComplete()

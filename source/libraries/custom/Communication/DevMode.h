@@ -3,6 +3,7 @@
 #include "MoxaFrame.h"
 
 class UartTransport;
+class TXQueue;
 
 enum class DebugMode
 {
@@ -95,7 +96,7 @@ struct DebugTelemetry
 class DevMode
 {
 public:
-    explicit DevMode(UartTransport &transport) : transport_(transport) {}
+    DevMode(const UartTransport &moxa, TXQueue &debugTx) : moxa_(moxa), debugTx_(debugTx) {}
 
     void setMode(DebugMode mode, uint32_t now);
     bool isDue(uint32_t now) const;
@@ -108,7 +109,8 @@ private:
     void sendDebugValue(DebugID id, uint32_t value);
     void sendDebugValue(ExtendedDebugID id, uint16_t value);
 
-    UartTransport &transport_;
+    const UartTransport &moxa_;
+    TXQueue &debugTx_;
     MoxaWords fullDebug_{};
     MoxaFrameEncoder fullDebugEncoder_;
     uint8_t fullDebugIndex_ = 0;

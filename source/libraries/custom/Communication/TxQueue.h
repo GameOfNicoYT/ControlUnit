@@ -65,10 +65,13 @@ public:
     bool addQueue(TxPriority priority, const uint8_t* data,
                   uint16_t length);
 
+    bool sendFrame(const MoxaFrameEncoder &frame, TxPriority priority);
+    bool sendWords(const uint16_t *words, uint8_t count, TxPriority priority);
+
     void tick();
 
     void onTxComplete();
-    void onTxError();
+    void onUartError(uint32_t error);
     void onAbortComplete();
 
     uint32_t completedFrames() const { return completedFrames_; }

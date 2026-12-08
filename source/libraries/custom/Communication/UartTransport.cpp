@@ -52,10 +52,7 @@ void UartTransport::onReceiveComplete()
 void UartTransport::onError()
 {
     const uint32_t error = HAL_UART_GetError(&uart_);
-    // UART ErrorCode can still hold a DMA bit from a previous failed start.
-    if ((error & HAL_UART_ERROR_DMA) != 0 && uart_.hdmatx != nullptr &&
-        (HAL_DMA_GetError(uart_.hdmatx) & HAL_DMA_ERROR_TE) != 0)
-        txQueue_.onTxError();
+    txQueue_.onUartError(error);
 
     if ((error & receiveErrors) != 0)
     {
@@ -97,18 +94,12 @@ bool UartTransport::tryReceiveFrame(MoxaWords &frame)
 
 bool UartTransport::sendFrame(const MoxaFrameEncoder &frame, TxPriority priority)
 {
-    return txQueue_.addQueue(priority, frame.data(), frame.size());
+    return txQueue_.sendFrame(frame, priority);
 }
 
 bool UartTransport::sendWords(const uint16_t *words, uint8_t count, TxPriority priority)
 {
-    MoxaFrameEncoder frame;
-    if (words == nullptr || !frame.begin(count))
-        return false;
-
-    for (uint8_t i = 0; i < count; ++i)
-        frame.append(words[i]);
-    return sendFrame(frame, priority);
+    return txQueue_.sendWords(words, count, priority);
 }
 
 void UartTransport::tick()

@@ -79,7 +79,7 @@ void DevMode::advanceFullDebug()
         fullDebugEncoder_.append(fullDebug_.words[fullDebugIndex_++]);
         if (fullDebugIndex_ == fullDebug_.count)
         {
-            transport_.sendFrame(fullDebugEncoder_, TxPriority::FULL);
+            debugTx_.sendFrame(fullDebugEncoder_, TxPriority::FULL);
             fullDebug_.count = 0;
         }
     }
@@ -104,13 +104,13 @@ void DevMode::sendDebugValue(DebugID id, uint32_t value)
     if (value <= 0xFF)
     {
         words[0] = 0xF000 | (z << 8) | value;
-        transport_.sendWords(words, 1, TxPriority::PARTIAL);
+        debugTx_.sendWords(words, 1, TxPriority::PARTIAL);
     }
     else
     {
         words[0] = 0xFF00 | (z << 4) | (value >> 16);
         words[1] = static_cast<uint16_t>(value);
-        transport_.sendWords(words, 2, TxPriority::PARTIAL);
+        debugTx_.sendWords(words, 2, TxPriority::PARTIAL);
     }
 }
 
@@ -120,7 +120,7 @@ void DevMode::sendDebugValue(ExtendedDebugID id, uint16_t value)
     if (z != 0xFF)
     {
         const uint16_t words[] = {static_cast<uint16_t>(0xFE00 | z), value};
-        transport_.sendWords(words, 2, TxPriority::PARTIAL);
+        debugTx_.sendWords(words, 2, TxPriority::PARTIAL);
     }
 }
 
@@ -133,7 +133,7 @@ void DevMode::sendPartialDebug(const DebugTelemetry &telemetry, uint32_t uptime_
     if (telemetry.supplyCurrentValid)
         sendDebugValue(DebugID::SUPPLY_CURRENT, telemetry.supplyCurrent_mA);
     sendDebugValue(DebugID::UPTIME, uptime_s);
-    sendDebugValue(ExtendedDebugID::UART_CRC_ERRORS, static_cast<uint16_t>(transport_.crcErrors()));
+    sendDebugValue(ExtendedDebugID::UART_CRC_ERRORS, static_cast<uint16_t>(moxa_.crcErrors()));
 }
 
 void DevMode::sendFullDebug(const DebugTelemetry &telemetry, uint32_t uptime_s)
@@ -145,13 +145,13 @@ void DevMode::sendFullDebug(const DebugTelemetry &telemetry, uint32_t uptime_s)
     if (telemetry.supplyCurrentValid)
         sequence.append(DebugID::SUPPLY_CURRENT, telemetry.supplyCurrent_mA);
     sequence.append(DebugID::UPTIME, uptime_s);
-    sequence.append(DebugID::UART_RX_COUNT, transport_.receivedFrames());
-    sequence.append(DebugID::UART_TX_COUNT, transport_.transmittedFrames());
-    sequence.append(DebugID::UART_ERROR_COUNT, transport_.uartErrors());
-    sequence.append(DebugID::DEBUG_DROP_COUNT, transport_.droppedDebugFrames());
-    sequence.append(ExtendedDebugID::UART_CRC_ERRORS, static_cast<uint16_t>(transport_.crcErrors()));
-    sequence.append(ExtendedDebugID::UART_FRAMING_ERRORS, static_cast<uint16_t>(transport_.framingErrors()));
-    sequence.append(ExtendedDebugID::UART_TIMEOUT_COUNT, static_cast<uint16_t>(transport_.receiveTimeouts()));
+    sequence.append(DebugID::UART_RX_COUNT, moxa_.receivedFrames());
+    sequence.append(DebugID::UART_TX_COUNT, moxa_.transmittedFrames());
+    sequence.append(DebugID::UART_ERROR_COUNT, moxa_.uartErrors());
+    sequence.append(DebugID::DEBUG_DROP_COUNT, debugTx_.droppedDebugFrames());
+    sequence.append(ExtendedDebugID::UART_CRC_ERRORS, static_cast<uint16_t>(moxa_.crcErrors()));
+    sequence.append(ExtendedDebugID::UART_FRAMING_ERRORS, static_cast<uint16_t>(moxa_.framingErrors()));
+    sequence.append(ExtendedDebugID::UART_TIMEOUT_COUNT, static_cast<uint16_t>(moxa_.receiveTimeouts()));
     sequence.finish();
     fullDebugEncoder_.begin(fullDebug_.count);
     fullDebugIndex_ = 0;

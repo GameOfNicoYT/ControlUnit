@@ -4,7 +4,7 @@ This document defines the binary protocol between the PLC and the STM32 ControlU
 
 ## Transport frame
 
-All commands, replies, and debug messages use this binary format over USART2 at 115200 baud, 8N1, without flow control.
+Commands and replies use USART2 at 115200 baud, 8N1, without flow control. Debug frames use the same binary format, on USART2 with the default build and on USART1 with `Debug-v2`.
 
 | Field | Size | Description |
 | --- | ---: | --- |
@@ -95,7 +95,7 @@ Encoder test vectors include `0xA55A` → `A5 5A 02 7D 85 7D 7A BB C8` for stuff
 
 ## Debug responses
 
-A validated ControlUnit-to-PLC frame with first word in `0xF000–0xFFFF` contains asynchronous debug data. Handle or skip it while waiting for the reply to a request. In the PLC-to-ControlUnit direction, `0xF000` and `0xFFFF` remain ordinary command words.
+A validated ControlUnit output frame with first word in `0xF000–0xFFFF` contains asynchronous debug data. On the shared USART2 port, handle or skip it while waiting for a reply. With the dedicated debug port, send the same Developer Mode commands and read their acknowledgments on USART2. In the PLC-to-ControlUnit direction, `0xF000` and `0xFFFF` remain ordinary command words.
 
 ### Partial debug
 
@@ -119,7 +119,7 @@ Approximately every 100 ms, the ControlUnit sends a snapshot in a single frame o
 | `0xFEZZ 0xHHHH` | Extended ID `ZZ`, 16-bit value. |
 | `0xFFFF` | End of snapshot. |
 
-Standard IDs are `0x0–0xD`. `0xE` and `0xF` are reserved. Extended IDs are `0x00–0xFE`. `0xFEFF` is reserved. The ID definitions are in `Communication/DevMode.h`.
+Standard IDs are `0x0–0xD`. `0xE` and `0xF` are reserved. Extended IDs are `0x00–0xFE`. `0xFEFF` is reserved. The ID definitions are in `Communication/DevMode.h`. The UART frame and error counters describe the MOXA link on USART2. `DEBUG_DROP_COUNT` describes the queue used to send debug frames.
 
 Both modes report rail power state, stored fault code, current when available, uptime in seconds derived from the HAL tick, and the low 16 bits of the CRC error count. Rail power state uses the firmware enum (`00` OFF, `01` ON, `F0` fault, `F1` heartbeat timeout, `FF` short circuit). Current values are in mA. The rail reading uses a recent HIGH sample. Full debug also reports RX/TX frame counts, UART errors and debug drops, plus the low 16 bits of framing and receive timeout counters.
 
