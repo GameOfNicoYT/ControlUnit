@@ -225,6 +225,10 @@ uint16_t ControlUnit::handleCommand(uint16_t word)
     case 0x0:               // Communication
         if (word == 0x0100) // RUN_KEEPALIVE
         {
+            // A new controller session may recover from a communication timeout.
+            // Keep the rail off until SET_STATUS explicitly enables it again.
+            if (rail_.state() == RailPowerState::COMMUNICATION_TIMEOUT)
+                rail_.resetFault();
             lastHeartbeat_ms_ = HAL_GetTick();
             heartbeatReceived_ = true;
             return ack;

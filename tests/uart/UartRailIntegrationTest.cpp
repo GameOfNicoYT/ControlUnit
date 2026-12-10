@@ -274,8 +274,7 @@ int main()
     sendWord(0x1000, 0x4002);
     sendWord(0x1100, 0x4103);
     sendWord(0x0100, 0x3000);
-    sendWord(0x2001, 0x3003);
-    sendWord(0xF000, 0x30FF);
+    sendWord(0x1000, 0x4000);
     sendWord(0x2001, 0x3000);
 
     PacketCapture restarted;
@@ -312,6 +311,8 @@ int main()
         require(readReply() == std::vector<uint16_t>{0x4001}, "Normal queue content changed");
     }
     sendWord(0x1100, 0x4102);
+    sendWord(0x0100, 0x3000);
+    sendWord(0x2001, 0x3003);
     sendWord(0xF000, 0x30FF);
     sendWord(0x2001, 0x3000);
     txBusy = true;
@@ -326,6 +327,8 @@ int main()
     ControlUnit_Tick();
     require(readReply() == std::vector<uint16_t>{0x4001}, "Pending TX was lost after HAL_BUSY");
     sendWord(0x1100, 0x4101);
+    sendWord(0x0100, 0x3000);
+    sendWord(0x2001, 0x3003);
     sendWord(0xF000, 0x30FF);
 
     sendWord(0x2A00, 0x30FF);
