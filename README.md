@@ -25,18 +25,24 @@ cmake --build build/uart-host --config Debug
 ctest --test-dir build/uart-host -C Debug --output-on-failure
 ```
 
-## Git
+## Live-Steuerung über den NUCLEO-Relay-Port
 
-Das Repository hat noch keinen Commit. `origin` ist bereits eingerichtet; das Remote enthält noch keinen Branch. Für den ersten Push:
+HTerm schließen, damit Python den ST-LINK-COM-Port öffnen kann. Danach:
 
 ```sh
-git add .
-git status --short
-git commit -m "Initialer ControlUnit-Stand"
-git branch -M main
-git push -u origin main
+py -m pip install pyserial
+py tests/rail/live_control.py --list-ports
+py tests/rail/live_control.py --port COM6 --speed 1
 ```
+
+`COM6` durch den angezeigten ST-LINK-Port ersetzen. Das Skript sendet Keepalive,
+schaltet die Bahn ein und setzt die sechs Autos genau einmal auf die gewählte
+Fahrstufe. Danach sendet es nur periodische Keepalives und Statusabfragen und
+zeigt alle UART-Antworten als Hex und Klartext. `Strg+C` sendet "Bahn aus". Falls
+die Control Unit bereits einen Fehler gespeichert hat, gibt das Skript den
+Fehlergrund aus. Nach Behebung der Ursache kann `--reset-fault` den Fehler beim
+Start einmal zurücksetzen.
 
 Die verbindliche CubeMX-Datei ist `source/libraries/core/ControlUnit.ioc`. Die älteren Kopien `ControlUnit.ioc` und `cmake/` im Projektstamm sowie `build/` werden nicht versioniert. `Core/`, `Drivers/`, das Linkerskript, die CMake-Dateien und der eigene C++-Code gehören ins Repository.
 
-Stand vor dem ersten Push: Der Debug-Build funktioniert. `RailShortCircuitDetector::check()` und `reset()` sind noch nicht implementiert; ADC-Timing und Kurzschlussabschaltung sind ohne Hardware nicht verifiziert.
+Der Debug-Build funktioniert. ADC-Timing und Kurzschlussabschaltung sind ohne Hardware nicht vollständig verifiziert.

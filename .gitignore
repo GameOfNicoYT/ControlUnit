@@ -17,6 +17,8 @@
 *.bin
 *.map
 *.lst
+__pycache__/
+*.py[cod]
 
 # Lokale Editor- und IDE-Daten
 .vscode/*
