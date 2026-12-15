@@ -33,6 +33,8 @@ Die Referenzbezeichnungen beziehen sich auf `CarerraController_V1/Controller.kic
 
 ### Anschlussbelegung zuerst am Original klären
 
+**Stand 15.12.2026** – [RJ12-Messprotokoll und nächste Prüfung](Wireless-RJ12.md). DATA wurde mit 3,30 V / 0,36 V gemessen. Am vermuteten CLK liegen laut Messung 14,4 V / 0,20 V an. Vor Festlegung des Treibers zuerst mit dem Bahnsignal vergleichen. PA6/PA7 sind die geplanten MCU-Funktionen der V1. Die elektrische Anbindung bleibt offen.
+
 Im V1-Layout führt J5 an Pad 1 DATA, an Pad 2 GND und an Pad 6 CLOCK. Pads 3 bis 5 sind unbeschaltet. Diese Angaben beschreiben nur die V1-Platine. Ältere Unterlagen zeigen unterschiedliche Blickrichtungen. Der in den Messnotizen erwähnte Wert von etwa 4,34 V ist ein Hinweis für die Prüfung. Er ist kein freigegebener Sollwert.
 
 | Prüfpunkt | Vor der Schaltplanfreigabe eintragen |

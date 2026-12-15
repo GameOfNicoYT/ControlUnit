@@ -2,7 +2,12 @@
 
 Stand 15. Dezember 2026. Das ADC-Raster wurde am Board bei ausgeschalteter Bahn geprüft. Lastmessungen stehen noch aus.
 
-## Nächster Schritt: Kurzschlussüberwachung
+## Zuerst am Messplatz – Wireless 2.0
+
+- [ ] CLK (Top 14,4 V, Base 0,20 V) und Bahnsignal am Original gleichzeitig aufnehmen und die Funktion von Pin 6 klären. Bis dahin CLK nicht direkt an den STM32 anschließen.
+- [ ] Massebezug, DATA-Pegel und Empfängerversorgung im selben Aufbau verifizieren. [Messplan und Ergebnisse](Wireless-RJ12.md) · [GitHub #1](https://github.com/GameOfNicoYT/ControlUnit/issues/1) · [NIC-26](https://linear.app/nico-proyer/issue/NIC-26/wireless-20-rj12-pins-und-logikpegel-am-originalaufbau-verifizieren)
+
+## Kurzschlussüberwachung
 
 - [x] Detektor und Zähler implementieren. Nur HIGH-Proben zählen. Bei erkanntem Kurzschluss `HAL_ERROR` zurückgeben.
 - [x] Stromsensor mit ADC-Kalibrierung, DMA und Umrechnung in mA implementieren.
