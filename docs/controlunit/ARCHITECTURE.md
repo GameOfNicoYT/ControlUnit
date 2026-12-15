@@ -15,7 +15,7 @@ Die STM32L071-ControlUnit sendet das digitale Carrera-Signal an die Bahn, überw
 | WIRELESS_DATA | PA7 / Eingang | Daten vom Wireless-Receiver. |
 | MOXA_TX / MOXA_RX | PA2 / PA3 | Serielle externe Verbindung. |
 
-Die Stromumrechnung braucht die tatsächlichen Shunt-Widerstände, die Verstärkung des verbauten INA180 und die ADC-Referenz. Stromgrenzen und zulässige Abschaltzeit sind noch nicht festgelegt.
+Die [Konfiguration](../../source/app/ControlUnit.cpp) rechnet mit je 10 mΩ (R010), Verstärkung 50 und 3,3 V ADC-Referenz. IC5 misst R27 und IC6 misst R24 jeweils einzeln. R010 wurde für die Bahn bestätigt. Die Bestückung des Versorgungskanals und beider INA180A2 folgt der V1-Stückliste. Stromkalibrierung und zulässige Abschaltzeit der Endstufe am Board prüfen.
 
 ## Projektstruktur und Klassen
 
@@ -59,11 +59,15 @@ Der Betriebs-Heartbeat der SPS wird alle 250 ms erwartet. Nach dem ersten Heartb
 
 ## Carrera-Signal, Timing und Schutz
 
-Der [OpenSlot-Zyklus](https://openslot.de/docs/datenprotokoll) besteht aus zehn Telegrammen im Abstand von 7,5 ms. Die Klasse SignalGenerator erzeugt den PRG-Wert für Normalbetrieb aus dem OpenSlot-Beispiel und die PG-Meldung mit gesperrtem Ghost- und Pacecar. ACT meldet die Fahrzeuge mit Fahrstufe über null. Die sechs CAR-Telegramme enthalten Fahrstufe und das aktive LOW-Spurwechselbit. Tankfunktion und Fernprogrammierung sind nicht vorgesehen.
+Der [OpenSlot-Zyklus](https://openslot.de/docs/datenprotokoll) besteht aus zehn Telegrammen im Abstand von 7,5 ms. Die Klasse SignalGenerator erzeugt den PRG-Wert für Normalbetrieb aus dem OpenSlot-Beispiel. PG signalisiert Normalbetrieb mit KFR=0 und FR=1. Das Taktbit TK wechselt mit jedem PG-Telegramm, beginnend mit 0 nach dem Einschalten. Die 10-Bit-Wörter sind abwechselnd `0x3C8` und `0x3D8`. NH, PC und TA bleiben 0. Die bisherige Sperre für Ghostcars entfällt. ACT meldet die Fahrzeuge mit Fahrstufe über null. Die sechs CAR-Telegramme enthalten Fahrstufe und das aktive LOW-Spurwechselbit. Tankfunktion und Fernprogrammierung sind nicht vorgesehen.
 
 HSI16 taktet TIM2 nach dem Vorteiler mit 1 MHz. Compare 1 gibt die Pegel über RailPower aus. Ein Manchester-Halbbit dauert 50 µs. Der Interrupt schaltet zuerst den vorbereiteten Pegel und berechnet dann den folgenden Pegel. Der nächste Compare wird relativ zum vorherigen geplant, auch beim Zählerüberlauf. Ist der Pegelwechsel erheblich verspätet, verriegelt die ControlUnit den Ausgang und speichert FAULT.
 
-Compare 4 startet alle 400 µs eine ADC-Sequenz 20 µs nach Beginn eines möglichen Manchester-Halbbits. Der ADC läuft mit 8 MHz und erfasst zuerst PA0 und danach PA1 mit je 79,5 ADC-Takten Abtastzeit. Der Compare-Interrupt erfasst PA8 und der DMA-Callback mit niedrigerer Priorität speichert diesen Pegel mit der Bahnprobe. Einschwingzeit der Endstufe und des Strommesspfads sowie Interrupt-Latenz am Board messen.
+TIM2 CH4 wechselt bei jedem Compare im Toggle-Modus den internen Pegel. Der ADC reagiert auf beide Flanken. So startet alle 400 µs eine ADC-Sequenz 20 µs nach Beginn eines möglichen Manchester-Halbbits. Der ADC läuft mit 8 MHz und erfasst zuerst PA0 und danach PA1 mit je 79,5 ADC-Takten Abtastzeit. Der Compare-Interrupt erfasst PA8 und der DMA-Callback mit niedrigerer Priorität speichert diesen Pegel mit der Bahnprobe. Einschwingzeit der Endstufe und des Strommesspfads sowie Interrupt-Latenz am Board messen.
+
+Vor der Freigabe müssen zwei gültige Messpaare in der Hauptschleife verarbeitet worden sein. Eine Lücke von mindestens zwei HAL-Millisekundenticks setzt die Freigabebedingung zurück. Bei eingeschalteter Bahn führt diese Lücke oder das Ausbleiben von HIGH-Proben über vier Ticks zur Sperre mit `0x4102` und `adc_fault=1`. Das längere HIGH-Fenster berücksichtigt den verzögerten Signalstart und die LOW-Phasen. Die Grenzen sind Softwareentscheidungen und setzen eine laufende Hauptschleife und Zeitbasis voraus.
+
+Der [Kurzschlussdetektor](../../source/libraries/custom/Rails/RailShortCircuitDetector.cpp) löst bei der 20. gültigen HIGH-Probe mit mehr als 1500 mA aus. Ein HIGH-Wert bis einschließlich 1500 mA setzt den Zähler zurück. LOW-Proben werden übersprungen. Bei R010 ist der erste auslösende ADC-Code 932 (1502 mA). Bei durchgehend gültigen HIGH-Proben entsprechen 20 Abtastperioden 8 ms. Ausgelassene Proben und Verarbeitungslatenzen können die Abschaltung verzögern. Die Firmware verriegelt die Bahn mit Status `0x4002` und Grund `0x4101`.
 
 RailPower hält PA8 bei OFF oder Fehler auf LOW. Beim Wiedereinschalten setzt SignalGenerator alle Fahrstufen und Spurwechselanforderungen zurück und startet bei PRG. Die Firmware sperrt kurze konkurrierende Zugriffe auf den SignalGenerator und auf die Zuordnung zwischen TIM2 und ADC-DMA.
 

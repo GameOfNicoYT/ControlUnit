@@ -61,8 +61,23 @@ private:
 void DevMode::setMode(DebugMode mode, uint32_t now)
 {
     mode_ = mode;
+    high_ = {};
     fullDebug_.count = 0;
     lastDebugTick_ = now;
+}
+
+// Main loop only, after the safety check. A 16-bit count bounds the 32-bit sum.
+void DevMode::recordHighCurrent(uint32_t current_mA)
+{
+    if (mode_ != DebugMode::FULL_DEBUG || current_mA > UINT16_MAX || high_.count == UINT16_MAX)
+        return;
+    const auto sample = static_cast<uint16_t>(current_mA);
+    ++high_.count;
+    high_.sum += sample;
+    if (sample < high_.min)
+        high_.min = sample;
+    if (sample > high_.max)
+        high_.max = sample;
 }
 
 bool DevMode::isDue(uint32_t now) const
@@ -152,6 +167,23 @@ void DevMode::sendFullDebug(const DebugTelemetry &telemetry, uint32_t uptime_s)
     sequence.append(ExtendedDebugID::UART_CRC_ERRORS, static_cast<uint16_t>(transport_.crcErrors()));
     sequence.append(ExtendedDebugID::UART_FRAMING_ERRORS, static_cast<uint16_t>(transport_.framingErrors()));
     sequence.append(ExtendedDebugID::UART_TIMEOUT_COUNT, static_cast<uint16_t>(transport_.receiveTimeouts()));
+    sequence.append(ExtendedDebugID::ADC_PROCESSED_PAIRS, telemetry.processedPairs);
+    sequence.append(ExtendedDebugID::ADC_MEASUREMENT_FAULT, telemetry.measurementFault);
+    if (telemetry.pairValid)
+    {
+        sequence.append(ExtendedDebugID::SUPPLY_CURRENT_RAW, telemetry.supplyRaw);
+        sequence.append(ExtendedDebugID::RAIL_CURRENT_RAW, telemetry.railRaw);
+        sequence.append(ExtendedDebugID::ADC_SUPPLY_MA, telemetry.pairedSupply_mA);
+        sequence.append(ExtendedDebugID::ADC_RAIL_MA, telemetry.pairedRail_mA);
+    }
+    sequence.append(ExtendedDebugID::RAIL_HIGH_COUNT, high_.count);
+    if (high_.count != 0)
+    {
+        sequence.append(ExtendedDebugID::RAIL_HIGH_MIN_MA, high_.min);
+        sequence.append(ExtendedDebugID::RAIL_HIGH_MEAN_MA, static_cast<uint16_t>(high_.sum / high_.count));
+        sequence.append(ExtendedDebugID::RAIL_HIGH_MAX_MA, high_.max);
+    }
+    high_ = {};
     sequence.finish();
     fullDebugEncoder_.begin(fullDebug_.count);
     fullDebugIndex_ = 0;

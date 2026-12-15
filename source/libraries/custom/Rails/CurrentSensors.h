@@ -20,10 +20,10 @@ public:
     /** @brief Uebergibt den Bahnpegel zum Zeitpunkt eines ADC-Triggers. */
     void onSampleTrigger(RailLevel level);
 
-    /** @brief Rechnet einen ADC-Bahnwert in mA um. */
+    /** @brief Speichert einen ADC-Bahnwert mit dem zugehörigen Pegel. */
     void updateTrack(uint16_t raw, RailLevel level);
 
-    /** @brief Rechnet einen ADC-Versorgungswert in mA um. */
+    /** @brief Speichert einen ADC-Versorgungswert. */
     void updateSupply(uint16_t raw);
 
     /** @brief Liefert den zuletzt berechneten Bahnstrom. */
@@ -41,8 +41,18 @@ public:
     /** @brief Meldet eine gueltige Versorgungsprobe. */
     bool hasValidSupplySample() const;
 
-    /** @brief Entnimmt genau eine neue Bahnprobe atomar. */
-    bool takeTrackSample(uint32_t &current_mA, RailLevel &level);
+    /** @brief Liest und skaliert eine konsistente Versorgungsprobe für die Telemetrie. */
+    bool readSupplySample(uint32_t &current_mA) const;
+
+    struct RawPair
+    {
+        uint16_t supply;
+        uint16_t track;
+    };
+
+    /** @brief Entnimmt Bahnprobe, Pegel und optional beide ADC-Codes derselben Sequenz. */
+    bool takeTrackSample(uint32_t &current_mA, RailLevel &level, RawPair *pair = nullptr);
+    bool convertSupply(uint16_t raw, uint32_t &current_mA) const;
 
     /** @brief Verarbeitet eine vollstaendige ADC-DMA-Sequenz. */
     void onDmaComplete();
@@ -51,17 +61,17 @@ public:
     void onAdcError();
 
 private:
-    const uint32_t trackShunt_mOhm_;
-    const uint32_t supplyShunt_mOhm_;
-    const uint32_t trackGain_;
-    const uint32_t supplyGain_;
+    bool convert(uint16_t raw, uint64_t gainShunt, uint32_t &current_mA) const;
+
+    const uint64_t trackGainShunt_;
+    const uint64_t supplyGainShunt_;
     const uint32_t adcReference_mV_;
-    volatile uint32_t trackCurrent_mA_ = 0;
-    volatile uint32_t supplyCurrent_mA_ = 0;
+    static constexpr uint16_t invalidRaw = UINT16_MAX;
+    volatile uint16_t trackRaw_ = invalidRaw;
+    volatile uint16_t supplyRaw_ = invalidRaw;
     volatile RailLevel trackOutput_ = RailLevel::LOW;
     volatile bool trackSampleValid_ = false;
-    volatile bool supplySampleValid_ = false;
     volatile RailLevel pendingTrackLevel_ = RailLevel::LOW;
     volatile bool pendingTrackLevelValid_ = false;
-    uint16_t adcBuffer_[2]{};
+    alignas(uint32_t) uint16_t adcBuffer_[2]{};
 };

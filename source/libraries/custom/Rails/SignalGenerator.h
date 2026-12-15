@@ -60,4 +60,5 @@ private:
     uint16_t activityMask_ = 0;
     uint8_t packetIndex_ = 0;
     uint8_t halfBitIndex_ = 0;
+    bool pgClock_ = false;
 };

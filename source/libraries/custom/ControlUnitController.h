@@ -84,4 +84,12 @@ private:
     bool hasHighTrackSample_ = false;
     uint32_t lastHighTrackSampleAt_ms_ = 0;
     uint32_t lastHighTrackCurrent_mA_ = 0;
+    uint32_t lastTrackSampleAt_ms_ = 0;
+    uint16_t processedPairs_ = 0;
+    uint8_t recentSamples_ = 0;
+    bool measurementFault_ = false;
+    CurrentSensor::RawPair debugPair_{};
+    uint32_t debugTrack_mA_ = 0;
+    bool debugPairValid_ = false;
+    bool debugPairHigh_ = false;
 };

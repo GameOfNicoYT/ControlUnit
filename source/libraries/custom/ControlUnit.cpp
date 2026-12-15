@@ -7,6 +7,10 @@ namespace
     constexpr uint16_t sampleInterval_us = 400;
     constexpr uint16_t sampleOffset_us = 20;
     constexpr uint16_t maxCompareLatency_us = 15;
+    // Bei 400 µs Raster müssen auch bei ausgeschalteter Bahn Messpaare ankommen.
+    // Für HIGH zusätzlich den Startversatz und ein komplettes PRG-Paket zulassen.
+    constexpr uint32_t sampleTimeout_ms = 2;
+    constexpr uint32_t highTimeout_ms = 4;
     static_assert(sampleInterval_us % SignalGenerator::halfBit_us == 0);
     static_assert(maxCompareLatency_us < sampleOffset_us);
 
@@ -125,15 +129,29 @@ void ControlUnit::onTrackSampleTrigger()
 
 bool ControlUnit::startRailSignal()
 {
+    // Bei OFF ist CC1 gesperrt. Die Vorbereitung darf CC4 und USART2 nicht blockieren.
+    if (rail_.state() != RailPowerState::OFF)
+        return rail_.state() == RailPowerState::ON;
+
+    const uint32_t now = HAL_GetTick();
+    if (recentSamples_ < 2 || now - lastTrackSampleAt_ms_ >= sampleTimeout_ms)
+    {
+        measurementFault_ = true;
+        rail_.setFault();
+        return false;
+    }
+
+    detector_.reset();
+    hasHighTrackSample_ = false;
+    lastHighTrackSampleAt_ms_ = now;
+    signalGenerator_.reset();
+    nextSignalStep_ = signalGenerator_.nextTimedLevel();
+
     const uint32_t previousMask = __get_PRIMASK();
     __disable_irq();
 
     if (rail_.state() == RailPowerState::OFF)
     {
-        detector_.reset();
-        hasHighTrackSample_ = false;
-        signalGenerator_.reset();
-        nextSignalStep_ = signalGenerator_.nextTimedLevel();
         rail_.enable();
 
         // Alle Signalpegel beginnen auf demselben Halbbitraster. CH4 misst
@@ -155,7 +173,8 @@ void ControlUnit::stopRailSignal()
 
 void ControlUnit::tick()
 {
-    if (heartbeatReceived_ && HAL_GetTick() - lastHeartbeat_ms_ >= heartbeatTimeout_ms_)
+    const uint32_t now = HAL_GetTick();
+    if (heartbeatReceived_ && now - lastHeartbeat_ms_ >= heartbeatTimeout_ms_)
     {
         heartbeatReceived_ = false;
         stopRailSignal();
@@ -163,22 +182,51 @@ void ControlUnit::tick()
         return;
     }
 
+    // Auch beim Ausfall von CC4 oder DMA muss die Hauptschleife abschalten.
+    if (now - lastTrackSampleAt_ms_ >= sampleTimeout_ms)
+        recentSamples_ = 0;
+    if (rail_.state() == RailPowerState::ON &&
+        (recentSamples_ < 2 || now - lastHighTrackSampleAt_ms_ >= highTimeout_ms))
+    {
+        stopRailSignal();
+        rail_.setFault();
+        measurementFault_ = true;
+        return;
+    }
+
     uint32_t current_mA;
     RailLevel level;
-    if (!currentSensor_.takeTrackSample(current_mA, level) || rail_.state() != RailPowerState::ON)
+    CurrentSensor::RawPair pair;
+    if (!currentSensor_.takeTrackSample(current_mA, level, &pair))
         return;
-
-    if (detector_.check(current_mA, level == RailLevel::HIGH) == HAL_ERROR)
+    lastTrackSampleAt_ms_ = now;
+    ++processedPairs_;
+    if (recentSamples_ < 2)
+        ++recentSamples_;
+    const bool active = rail_.state() == RailPowerState::ON;
+    const bool high = active && level == RailLevel::HIGH;
+    if (active && detector_.check(current_mA, high) == HAL_ERROR)
     {
         stopRailSignal();
         rail_.onShortCircuit();
     }
 
-    if (level == RailLevel::HIGH)
+    if (high)
     {
         lastHighTrackCurrent_mA_ = current_mA;
-        lastHighTrackSampleAt_ms_ = HAL_GetTick();
+        lastHighTrackSampleAt_ms_ = now;
         hasHighTrackSample_ = true;
+        dev_.recordHighCurrent(current_mA);
+    }
+
+    // Letzte HIGH-Probe des Fensters auch bei Abschaltung erhalten.
+    // Ohne HIGH (z. B. Bahn AUS) die letzte reguläre ADC-Sequenz zeigen.
+    if (high || !debugPairHigh_)
+    {
+        debugPair_ = pair;
+        debugTrack_mA_ = current_mA;
+        debugPairHigh_ = high;
+        debugPairValid_ = true;
     }
 }
 
@@ -192,16 +240,31 @@ void ControlUnit::tickDebug()
     }
 
     const auto state = rail_.state();
+    uint32_t supplyCurrent_mA = 0;
+    const bool supplyValid = recentSamples_ >= 2 && currentSensor_.readSupplySample(supplyCurrent_mA);
+    uint32_t pairedSupply_mA = 0;
+    const bool pairValid = debugPairValid_ && recentSamples_ >= 2 &&
+        currentSensor_.convertSupply(debugPair_.supply, pairedSupply_mA) &&
+        pairedSupply_mA <= UINT16_MAX && debugTrack_mA_ <= UINT16_MAX;
     const DebugTelemetry telemetry{
         static_cast<uint8_t>(state),
         faultCode(state),
         state == RailPowerState::ON && hasHighTrackSample_ &&
-            now - lastHighTrackSampleAt_ms_ < 50,
-        currentSensor_.hasValidSupplySample(),
+            now - lastHighTrackSampleAt_ms_ < highTimeout_ms,
+        supplyValid,
         lastHighTrackCurrent_mA_,
-        currentSensor_.supplyCurrent_mA()
+        supplyCurrent_mA,
+        processedPairs_,
+        measurementFault_,
+        pairValid,
+        debugPair_.supply,
+        debugPair_.track,
+        static_cast<uint16_t>(pairedSupply_mA),
+        static_cast<uint16_t>(debugTrack_mA_)
     };
     dev_.send(telemetry, now);
+    debugPairHigh_ = false;
+    debugPairValid_ = false;
 }
 
 void ControlUnit::Req_ResetFault()
@@ -210,6 +273,7 @@ void ControlUnit::Req_ResetFault()
     rail_.disable();
     rail_.resetFault();
     detector_.reset();
+    measurementFault_ = false;
 }
 
 uint16_t ControlUnit::handleCommand(uint16_t word)
@@ -268,7 +332,11 @@ uint16_t ControlUnit::handleCommand(uint16_t word)
         if (word == 0x2A00)
             dev_.setMode(DebugMode::PARTIAL_DEBUG, HAL_GetTick());
         else if (word == 0x2AFA)
+        {
+            debugPairValid_ = false;
+            debugPairHigh_ = false;
             dev_.setMode(DebugMode::FULL_DEBUG, HAL_GetTick());
+        }
         else if (word == 0x2AFF)
             dev_.setMode(DebugMode::NO_DEBUG, HAL_GetTick());
         else

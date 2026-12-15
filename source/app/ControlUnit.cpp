@@ -7,12 +7,12 @@
 namespace
 {
     constexpr ControlUnitConfig config{
-        20,   // Bahn-Shunt in mΩ
-        20,   // Versorgungs-Shunt in mΩ
+        10,   // Bahn-Shunt R27 (R010) in mΩ, gemessen von IC5
+        10,   // Versorgungs-Shunt R24 (R010) in mΩ, gemessen von IC6
         50,   // Verstärkung Bahnstrom
         50,   // Verstärkung Versorgungsstrom
         3300, // ADC-Referenzspannung in mV
-        1500, // Kurzschlussgrenze in mA
+        3000, // Kurzschlussgrenze in mA
         20    // Anzahl nötiger Überschreitungen
     };
 

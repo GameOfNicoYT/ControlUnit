@@ -11,10 +11,8 @@ CurrentSensor::CurrentSensor(uint32_t trackShunt_mOhm,
                              uint32_t trackGain,
                              uint32_t supplyGain,
                              uint32_t adcReference_mV)
-    : trackShunt_mOhm_(trackShunt_mOhm),
-      supplyShunt_mOhm_(supplyShunt_mOhm),
-      trackGain_(trackGain),
-      supplyGain_(supplyGain),
+    : trackGainShunt_(static_cast<uint64_t>(trackGain) * trackShunt_mOhm),
+      supplyGainShunt_(static_cast<uint64_t>(supplyGain) * supplyShunt_mOhm),
       adcReference_mV_(adcReference_mV)
 {
 }
@@ -22,12 +20,12 @@ CurrentSensor::CurrentSensor(uint32_t trackShunt_mOhm,
 HAL_StatusTypeDef CurrentSensor::init()
 {
     if ((activeSensor != nullptr && activeSensor != this) ||
-        trackShunt_mOhm_ == 0 || supplyShunt_mOhm_ == 0 ||
-        trackGain_ == 0 || supplyGain_ == 0 || adcReference_mV_ == 0)
+        trackGainShunt_ == 0 || supplyGainShunt_ == 0 || adcReference_mV_ == 0 ||
+        trackGainShunt_ > UINT64_MAX / 4095 || supplyGainShunt_ > UINT64_MAX / 4095)
         return HAL_ERROR;
 
     trackSampleValid_ = false;
-    supplySampleValid_ = false;
+    supplyRaw_ = invalidRaw;
     pendingTrackLevelValid_ = false;
 
     // HAL kalibriert den ADC vor dem Start der Messungen.
@@ -41,6 +39,8 @@ HAL_StatusTypeDef CurrentSensor::init()
         activeSensor = nullptr;
         return HAL_ERROR;
     }
+    // TIM2 läuft noch nicht. Erst nach beiden Kanälen ist die Probe vollständig.
+    __HAL_DMA_DISABLE_IT(hadc.DMA_Handle, DMA_IT_HT);
     return HAL_OK;
 }
 
@@ -59,55 +59,51 @@ void CurrentSensor::onSampleTrigger(RailLevel level)
     __set_PRIMASK(previousMask);
 }
 
-void CurrentSensor::updateTrack(uint16_t raw, RailLevel level)
+bool CurrentSensor::convert(uint16_t raw, uint64_t gainShunt, uint32_t &current_mA) const
 {
-    const uint64_t gainShunt = static_cast<uint64_t>(trackGain_) * trackShunt_mOhm_;
     if (raw > 4095 || gainShunt == 0 || adcReference_mV_ == 0 ||
         gainShunt > UINT64_MAX / 4095)
+        return false;
+
+    // R010 × 50 ergibt 500, R020 × 50 ergibt 1000. Erst am Ende abrunden.
+    if ((gainShunt == 500 || gainShunt == 1000) && adcReference_mV_ <= UINT32_MAX / (4095U * 2U))
     {
-        trackSampleValid_ = false;
-        return;
+        const uint32_t factor = gainShunt == 500 ? 2U : 1U;
+        current_mA = (raw * adcReference_mV_ * factor) / 4095U;
+        return true;
     }
     const uint64_t current =
         (static_cast<uint64_t>(raw) * adcReference_mV_ * 1000) / (4095 * gainShunt);
     if (current > UINT32_MAX)
-    {
-        trackSampleValid_ = false;
-        return;
-    }
-    trackCurrent_mA_ = static_cast<uint32_t>(current);
+        return false;
+    current_mA = static_cast<uint32_t>(current);
+    return true;
+}
+
+void CurrentSensor::updateTrack(uint16_t raw, RailLevel level)
+{
+    trackRaw_ = raw;
     trackOutput_ = level;
-    trackSampleValid_ = true;
+    trackSampleValid_ = raw <= 4095;
 }
 
 void CurrentSensor::updateSupply(uint16_t raw)
 {
-    const uint64_t gainShunt = static_cast<uint64_t>(supplyGain_) * supplyShunt_mOhm_;
-    if (raw > 4095 || gainShunt == 0 || adcReference_mV_ == 0 ||
-        gainShunt > UINT64_MAX / 4095)
-    {
-        supplySampleValid_ = false;
-        return;
-    }
-    const uint64_t current =
-        (static_cast<uint64_t>(raw) * adcReference_mV_ * 1000) / (4095 * gainShunt);
-    if (current > UINT32_MAX)
-    {
-        supplySampleValid_ = false;
-        return;
-    }
-    supplyCurrent_mA_ = static_cast<uint32_t>(current);
-    supplySampleValid_ = true;
+    supplyRaw_ = raw;
 }
 
 uint32_t CurrentSensor::trackCurrent_mA() const
 {
-    return trackCurrent_mA_;
+    uint32_t current_mA = 0;
+    convert(trackRaw_, trackGainShunt_, current_mA);
+    return current_mA;
 }
 
 uint32_t CurrentSensor::supplyCurrent_mA() const
 {
-    return supplyCurrent_mA_;
+    uint32_t current_mA = 0;
+    readSupplySample(current_mA);
+    return current_mA;
 }
 
 RailLevel CurrentSensor::trackOutput() const
@@ -117,27 +113,42 @@ RailLevel CurrentSensor::trackOutput() const
 
 bool CurrentSensor::hasValidTrackSample() const
 {
-    return trackSampleValid_;
+    uint32_t ignored;
+    return trackSampleValid_ && convert(trackRaw_, trackGainShunt_, ignored);
 }
 
 bool CurrentSensor::hasValidSupplySample() const
 {
-    return supplySampleValid_;
+    uint32_t ignored;
+    return readSupplySample(ignored);
 }
 
-bool CurrentSensor::takeTrackSample(uint32_t &current_mA, RailLevel &level)
+bool CurrentSensor::readSupplySample(uint32_t &current_mA) const
+{
+    return convertSupply(supplyRaw_, current_mA);
+}
+
+bool CurrentSensor::convertSupply(uint16_t raw, uint32_t &current_mA) const
+{
+    return convert(raw, supplyGainShunt_, current_mA);
+}
+
+bool CurrentSensor::takeTrackSample(uint32_t &current_mA, RailLevel &level, RawPair *pair)
 {
     const uint32_t previousMask = __get_PRIMASK();
     __disable_irq();
     const bool available = trackSampleValid_;
+    const uint16_t raw = trackRaw_;
     if (available)
     {
-        current_mA = trackCurrent_mA_;
         level = trackOutput_;
+        if (pair)
+            *pair = {supplyRaw_, raw};
         trackSampleValid_ = false;
     }
     __set_PRIMASK(previousMask);
-    return available;
+    // Auch bei abweichenden Sensorkonfigurationen außerhalb der IRQ-Sperre rechnen.
+    return available && convert(raw, trackGainShunt_, current_mA);
 }
 
 void CurrentSensor::onDmaComplete()
@@ -149,11 +160,12 @@ void CurrentSensor::onDmaComplete()
     pendingTrackLevelValid_ = false;
     __set_PRIMASK(previousMask);
 
-    // DMA-Reihenfolge: ADC_IN0 / PA0 ist Versorgung.
-    updateSupply(adcBuffer_[0]);
+    // DMA aktualisiert den Puffer unabhängig vom Prozessor.
+    const volatile uint16_t *samples = adcBuffer_;
+    updateSupply(samples[0]);
     // ADC_IN1 / PA1 ist Bahn; ohne passenden Trigger-Pegel keine gueltige Probe.
     if (hasLevel)
-        updateTrack(adcBuffer_[1], level);
+        updateTrack(samples[1], level);
     else
         trackSampleValid_ = false;
 }
@@ -161,7 +173,7 @@ void CurrentSensor::onDmaComplete()
 void CurrentSensor::onAdcError()
 {
     trackSampleValid_ = false;
-    supplySampleValid_ = false;
+    supplyRaw_ = invalidRaw;
     pendingTrackLevelValid_ = false;
 }
 

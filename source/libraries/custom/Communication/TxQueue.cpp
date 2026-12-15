@@ -43,6 +43,8 @@ void TXQueue::drop(TxPriority priority)
 {
     if (priority >= TxPriority::PARTIAL)
         ++droppedDebugFrames_;
+    else
+        ++droppedReplies_;
 }
 
 uint8_t TXQueue::findFreeSlot() const

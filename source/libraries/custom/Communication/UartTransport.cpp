@@ -43,6 +43,7 @@ void UartTransport::onReceiveComplete()
     else if (!dataLost_)
     {
         dataLost_ = true;
+        ++ringOverflows_;
         rxErrors_ = rxErrors_ + 1U;
     }
 
@@ -59,6 +60,13 @@ void UartTransport::onError()
 
     if ((error & receiveErrors) != 0)
     {
+        // HAL clears ErrorCode when RX is armed again.
+        if (error & HAL_UART_ERROR_ORE)
+            ++overruns_;
+        if (error & HAL_UART_ERROR_FE)
+            ++framingErrorsUart_;
+        if (error & HAL_UART_ERROR_NE)
+            ++noiseErrors_;
         dataLost_ = true;
         rxErrors_ = rxErrors_ + 1U;
         if (uart_.RxState == HAL_UART_STATE_READY)

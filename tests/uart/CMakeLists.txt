@@ -38,3 +38,5 @@ target_include_directories(uart_rail_integration_test PRIVATE
 target_compile_features(uart_rail_integration_test PRIVATE cxx_std_17)
 
 add_test(NAME uart-rail-integration COMMAND uart_rail_integration_test)
+add_test(NAME uart-rail-live-control COMMAND uart_rail_integration_test --live-control)
+add_test(NAME uart-rail-current-loss COMMAND uart_rail_integration_test --current-loss)

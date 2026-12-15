@@ -109,6 +109,27 @@ The ControlUnit emits one frame per reported value, approximately every 250 ms p
 
 ### Full debug
 
+The host enables full snapshots with `0x2AFA` and disables them with `0x2AFF`. Each command returns `0x30FF`. At each snapshot (nominally every 100 ms), the R010 firmware includes the following extended fields covering processed HIGH samples since full debug was enabled or the preceding snapshot was built. A snapshot can cover a shutdown. Only enabled rail samples contribute, including the sample that triggered the trip.
+
+| Word | Following unsigned 16-bit value |
+|---|---|
+| `0xFE11` | PA0 supply ADC code (0–4095) |
+| `0xFE20` | PA1 track ADC code (0–4095) |
+| `0xFE23` | Number of processed HIGH samples |
+| `0xFE24` | Minimum rail current in mA |
+| `0xFE25` | Arithmetic mean of HIGH samples in mA, rounded down |
+| `0xFE26` | Maximum rail current in mA |
+| `0xFE27` | Cumulative processed ADC pairs, modulo 65536, including both LOW and HIGH while disabled or enabled |
+| `0xFE28` | Latched measurement fault, 1 if rail enable was denied or operation stopped for missing samples |
+| `0xFE29` | Supply current in mA calculated from the paired PA0 code |
+| `0xFE2A` | Rail current in mA calculated from the paired PA1 code |
+
+The four ADC fields (FE11, FE20, FE29, FE2A) refer to the same ADC sequence. Each snapshot selects the last active HIGH sequence in the window, including the trip sample. Without a HIGH sequence it uses the most recent valid pair, even while OFF. Missing or stale pairs are omitted. The standard supply current field still reflects the reading at snapshot creation and can differ from FE29 after shutdown.
+
+With zero HIGH samples the three current statistics are omitted. Older firmware may omit the counters. The mean is conditional on HIGH and excludes LOW phases. The maximum can miss spikes between samples. These fields do not measure track voltage or confirm reception by a car.
+
+Rail enable also requires two recent, valid ADC pairs. Missing samples cause a general fault (`0x4102`, extended field `0xFE28=1`). A denied enable returns `0x3003`. Check the cause before acknowledging the fault. The host can inspect the disabled rail with `--debug-only` without acknowledging any error.
+
 Approximately every 100 ms, the ControlUnit sends a snapshot in a single frame of at most 64 words, including the start and end. Parse markers only at entry boundaries.
 
 | Format | Meaning |

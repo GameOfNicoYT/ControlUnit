@@ -170,6 +170,13 @@ void testRecovery(UartTransport &transport)
     require(drain(transport) == std::vector<std::vector<uint16_t>>{{0xA351}},
             "UART did not recover from overrun");
     require(transport.uartErrors() == 2, "Overrun and overflow errors were not counted");
+    require(transport.overruns() == 1 && transport.ringOverflows() == 1,
+            "Hardware and ring overruns were not distinguished");
+    receiveUart->ErrorCode = HAL_UART_ERROR_FE | HAL_UART_ERROR_NE;
+    transport.onError();
+    receiveUart->ErrorCode = HAL_UART_ERROR_NONE;
+    require(transport.framingErrorsUart() == 1 && transport.noiseErrors() == 1 &&
+            transport.uartErrors() == 3, "Combined UART error flags miscounted");
 
     receiveStatus = HAL_ERROR;
     receiveByte(transport, 0);
@@ -211,6 +218,7 @@ void testQueue(UART_HandleTypeDef &uart)
     require(!queue.addQueue(TxPriority::NORMAL, &normal, 1), "Normal responses used the critical reserve");
     require(queue.addQueue(TxPriority::CRITICAL, &urgent, 1), "Missing critical response reserve");
     require(!queue.addQueue(TxPriority::CRITICAL, &urgent, 1), "Queue accepted a frame while full");
+    require(queue.droppedReplies() == 2, "Dropped normal or critical reply not counted");
     queue.tick();
     require(transmitBuffer == active && std::all_of(active, active + transmitSize,
             [](uint8_t value) { return value == 0x42; }), "An active DMA frame was interrupted or overwritten");

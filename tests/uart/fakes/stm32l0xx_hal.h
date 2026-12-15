@@ -12,7 +12,14 @@ enum HAL_StatusTypeDef
     HAL_BUSY
 };
 
-struct DMA_HandleTypeDef { uint32_t ErrorCode = 0; };
+struct DMA_HandleTypeDef {
+    uint32_t ErrorCode = 0;
+    uint32_t interrupts = 0;
+};
+constexpr uint32_t DMA_IT_TC = 1U << 1;
+constexpr uint32_t DMA_IT_HT = 1U << 2;
+constexpr uint32_t DMA_IT_TE = 1U << 3;
+#define __HAL_DMA_DISABLE_IT(handle, interrupt) ((handle)->interrupts &= ~(interrupt))
 constexpr uint32_t HAL_DMA_ERROR_TE = 1U;
 inline uint32_t HAL_DMA_GetError(DMA_HandleTypeDef *handle) { return handle->ErrorCode; }
 enum HAL_UART_StateTypeDef { HAL_UART_STATE_READY, HAL_UART_STATE_BUSY_RX };
@@ -31,7 +38,7 @@ uint32_t __get_PRIMASK();
 void __disable_irq();
 void __set_PRIMASK(uint32_t mask);
 
-struct ADC_HandleTypeDef {};
+struct ADC_HandleTypeDef { DMA_HandleTypeDef *DMA_Handle = nullptr; };
 struct GPIO_TypeDef { uint16_t levels = 0; };
 struct RCC_TypeDef { uint32_t CFGR = 0; };
 struct TIM_TypeDef

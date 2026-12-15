@@ -46,6 +46,14 @@ enum class ExtendedDebugID : uint8_t
     RAIL_CURRENT_RAW = 0x20,
     RAIL_OUTPUT_ENABLED = 0x21,
     RAIL_OUTPUT_LOCKED = 0x22,
+    RAIL_HIGH_COUNT = 0x23,
+    RAIL_HIGH_MIN_MA = 0x24,
+    RAIL_HIGH_MEAN_MA = 0x25,
+    RAIL_HIGH_MAX_MA = 0x26,
+    ADC_PROCESSED_PAIRS = 0x27,
+    ADC_MEASUREMENT_FAULT = 0x28,
+    ADC_SUPPLY_MA = 0x29,
+    ADC_RAIL_MA = 0x2A,
 
     SC_LIMIT = 0x30,
     SC_OVER_LIMIT_COUNT = 0x31,
@@ -90,6 +98,13 @@ struct DebugTelemetry
     bool supplyCurrentValid;
     uint32_t trackCurrent_mA;
     uint32_t supplyCurrent_mA;
+    uint16_t processedPairs;
+    bool measurementFault;
+    bool pairValid;
+    uint16_t supplyRaw;
+    uint16_t railRaw;
+    uint16_t pairedSupply_mA;
+    uint16_t pairedRail_mA;
 };
 
 class DevMode
@@ -98,6 +113,7 @@ public:
     explicit DevMode(UartTransport &transport) : transport_(transport) {}
 
     void setMode(DebugMode mode, uint32_t now);
+    void recordHighCurrent(uint32_t current_mA);
     bool isDue(uint32_t now) const;
     void advanceFullDebug();
     void send(const DebugTelemetry &telemetry, uint32_t now);
@@ -114,4 +130,11 @@ private:
     uint8_t fullDebugIndex_ = 0;
     uint32_t lastDebugTick_ = 0;
     DebugMode mode_ = DebugMode::NO_DEBUG;
+    struct HighCurrentWindow
+    {
+        uint32_t sum = 0;
+        uint16_t count = 0;
+        uint16_t min = UINT16_MAX;
+        uint16_t max = 0;
+    } high_{};
 };

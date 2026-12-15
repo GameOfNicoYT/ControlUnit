@@ -22,8 +22,9 @@ namespace
 
     // OpenSlot-PRG-Oszillogramm: W=1, P=4 (Normalbetrieb), X=0, R=3.
     constexpr uint16_t normalOperationWord = 0b1'1000'001'00'110;
-    // Reservierte Adresse 7, KFR=1, FR=0. Ghostcar und Pacecar bleiben stehen.
-    constexpr uint16_t inactivePaceGhostWord = 0b1'111'1'0'0'0'0'0;
+    // PG: S R2 R1 R0 KFR TK FR NH PC TA. Normalbetrieb, Pacecar und Tank aus.
+    constexpr uint16_t normalPgWord = 0b1'111'0'0'1'0'0'0;
+    constexpr uint16_t pgClockBit = 1U << 4;
 }
 
 void SignalGenerator::reset()
@@ -34,6 +35,7 @@ void SignalGenerator::reset()
     activityMask_ = 0;
     packetIndex_ = 0;
     halfBitIndex_ = 0;
+    pgClock_ = false;
 }
 
 bool SignalGenerator::setCarCommand(uint8_t address, uint8_t speed, bool laneChange)
@@ -92,7 +94,11 @@ SignalGenerator::Packet SignalGenerator::nextPacket()
     case PacketSlot::PRG:
         return {normalOperationWord, 13};
     case PacketSlot::PG:
-        return {inactivePaceGhostWord, 10};
+    {
+        const uint16_t word = normalPgWord | (pgClock_ ? pgClockBit : 0U);
+        pgClock_ = !pgClock_;
+        return {word, 10};
+    }
     case PacketSlot::ACT:
         return {static_cast<uint16_t>(0x80 | activityMask_ | (activityMask_ != 0)), 8};
     default:

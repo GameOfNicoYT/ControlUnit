@@ -1,6 +1,6 @@
 # ControlUnit – TODO
 
-Stand: 24. November 2026. Hardwaremessungen stehen noch aus.
+Stand 15. Dezember 2026. Das ADC-Raster wurde am Board bei ausgeschalteter Bahn geprüft. Lastmessungen stehen noch aus.
 
 ## Nächster Schritt: Kurzschlussüberwachung
 
@@ -11,7 +11,8 @@ Stand: 24. November 2026. Hardwaremessungen stehen noch aus.
 - [x] PA8 im TIM2-CH4-Interrupt lesen und den Pegel mit der Bahnprobe an die Auswertung übergeben.
 - [x] TIM2-CH4-Trigger zeitversetzt zum Carrera-Signal planen.
 - [ ] Am Board messen, ob PA8 vom Trigger bis zur PA1-Abtastung stabil ist und die Endstufe und der Messpfad genügend Zeit zum Einschwingen haben.
-- [ ] Ungültige, ausbleibende oder veraltete Messungen behandeln; nicht als gültige Werte unter dem Grenzwert ausgeben.
+- [x] Freigabe von frischen Messpaaren abhängig machen und bei ausbleibenden Messpaaren oder HIGH-Proben abschalten.
+- [ ] Die Messausfallsperre und die Stromskalierung unter kontrollierter Last mit unabhängiger Strombegrenzung verifizieren.
 - [x] Stromsensor, Detektor und `RailPower::onShortCircuit()` über `ControlUnit::tick()` verbinden.
 - [x] Signal-Timer mit der Bahnsperre verbinden und die Zugriffe zwischen Hauptschleife und ISR absichern.
 - [x] Fehler quittieren, Detektorzähler zurücksetzen und Bahnausgang bis zur separaten Freigabe sperren.

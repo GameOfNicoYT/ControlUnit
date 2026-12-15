@@ -46,6 +46,7 @@ private:
 
     uint32_t completedFrames_ = 0;
     uint32_t droppedDebugFrames_ = 0;
+    uint32_t droppedReplies_ = 0;
     uint32_t errors_ = 0;
 
     int8_t activeIndex_ = -1;
@@ -73,5 +74,6 @@ public:
 
     uint32_t completedFrames() const { return completedFrames_; }
     uint32_t droppedDebugFrames() const { return droppedDebugFrames_; }
+    uint32_t droppedReplies() const { return droppedReplies_; }
     uint32_t errors() const { return errors_; }
 };

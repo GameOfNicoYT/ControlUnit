@@ -25,6 +25,10 @@ public:
     uint32_t framingErrors() const { return decoder_.framingErrors(); }
     uint32_t receiveTimeouts() const { return decoder_.timeouts(); }
     uint32_t uartErrors() const { return rxErrors_ + txQueue_.errors(); }
+    uint32_t overruns() const { return overruns_; }
+    uint32_t framingErrorsUart() const { return framingErrorsUart_; }
+    uint32_t noiseErrors() const { return noiseErrors_; }
+    uint32_t ringOverflows() const { return ringOverflows_; }
     uint32_t droppedDebugFrames() const { return txQueue_.droppedDebugFrames(); }
 
 private:
@@ -48,4 +52,9 @@ private:
     volatile bool rxNeedsArm_ = false;
     volatile uint32_t lastRxAt_ = 0;
     volatile uint32_t rxErrors_ = 0;
+    // Per-cause counters for SWD inspection. One UART error can set multiple flags.
+    volatile uint32_t overruns_ = 0;
+    volatile uint32_t framingErrorsUart_ = 0;
+    volatile uint32_t noiseErrors_ = 0;
+    volatile uint32_t ringOverflows_ = 0;
 };
