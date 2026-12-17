@@ -1,5 +1,4 @@
-#include "main.h"
-#include "tim.h"
+#include "Board.h"
 #include "ControlUnitController.h"
 
 namespace
@@ -16,7 +15,7 @@ namespace
 
     uint16_t elapsedSince(uint16_t compare)
     {
-        return static_cast<uint16_t>(TIM2->CNT - compare);
+        return static_cast<uint16_t>(board::timer.Instance->CNT - compare);
     }
     uint8_t faultCode(RailPowerState state)
     {
@@ -52,24 +51,24 @@ HAL_StatusTypeDef ControlUnit::init()
 {
     rail_.init();
 
-    // TIM2 zählt mit 1 MHz und springt nach 65535 auf 0.
-    if (HAL_RCC_GetPCLK1Freq() != 16000000U ||
-        (RCC->CFGR & RCC_CFGR_PPRE1) != 0U ||
-        htim2.Init.Prescaler != 15 || htim2.Init.Period != UINT16_MAX)
+    // Der Bahntimer zählt mit 1 MHz und springt nach 65535 auf 0.
+    if (HAL_RCC_GetPCLK1Freq() != board::clockHz ||
+        (RCC->CFGR & board::apbDividerMask) != 0U ||
+        board::timer.Init.Prescaler != board::clockHz / 1000000U - 1U || board::timer.Init.Period != UINT16_MAX)
         return HAL_ERROR;
 
     HAL_NVIC_SetPriority(DMA1_Channel1_IRQn, 1, 0);
     if (currentSensor_.init() != HAL_OK)
         return HAL_ERROR;
 
-    TIM2->CCR4 = sampleOffset_us;
-    __HAL_TIM_CLEAR_FLAG(&htim2, TIM_FLAG_CC4);
-    HAL_NVIC_ClearPendingIRQ(TIM2_IRQn);
-    HAL_NVIC_SetPriority(TIM2_IRQn, 0, 0);
-    HAL_NVIC_EnableIRQ(TIM2_IRQn);
-    if (HAL_TIM_OC_Start_IT(&htim2, TIM_CHANNEL_4) != HAL_OK)
+    board::timer.Instance->CCR4 = sampleOffset_us;
+    __HAL_TIM_CLEAR_FLAG(&board::timer, TIM_FLAG_CC4);
+    HAL_NVIC_ClearPendingIRQ(board::timerIrq);
+    HAL_NVIC_SetPriority(board::timerIrq, 0, 0);
+    HAL_NVIC_EnableIRQ(board::timerIrq);
+    if (HAL_TIM_OC_Start_IT(&board::timer, TIM_CHANNEL_4) != HAL_OK)
     {
-        HAL_NVIC_DisableIRQ(TIM2_IRQn);
+        HAL_NVIC_DisableIRQ(board::timerIrq);
         return HAL_ERROR;
     }
 
@@ -78,15 +77,15 @@ HAL_StatusTypeDef ControlUnit::init()
 
 void ControlUnit::onRailTimerInterrupt()
 {
-    const uint32_t pending = TIM2->SR & TIM2->DIER;
+    const uint32_t pending = board::timer.Instance->SR & board::timer.Instance->DIER;
     if ((pending & TIM_FLAG_CC1) != 0U)
     {
-        __HAL_TIM_CLEAR_FLAG(&htim2, TIM_FLAG_CC1);
-        const auto compare = static_cast<uint16_t>(TIM2->CCR1);
+        __HAL_TIM_CLEAR_FLAG(&board::timer, TIM_FLAG_CC1);
+        const auto compare = static_cast<uint16_t>(board::timer.Instance->CCR1);
         if (elapsedSince(compare) <= maxCompareLatency_us)
         {
             rail_.applySignalLevel(nextSignalStep_.level);
-            TIM2->CCR1 = static_cast<uint16_t>(compare + nextSignalStep_.duration_us);
+            board::timer.Instance->CCR1 = static_cast<uint16_t>(compare + nextSignalStep_.duration_us);
             // Bereite den nächsten Pegel erst nach der zeitkritischen Ausgabe vor.
             nextSignalStep_ = signalGenerator_.nextTimedLevel();
         }
@@ -99,20 +98,20 @@ void ControlUnit::onRailTimerInterrupt()
 
     if ((pending & TIM_FLAG_CC4) != 0U)
     {
-        __HAL_TIM_CLEAR_FLAG(&htim2, TIM_FLAG_CC4);
+        __HAL_TIM_CLEAR_FLAG(&board::timer, TIM_FLAG_CC4);
         onTrackSampleTrigger();
     }
 }
 
 void ControlUnit::onTrackSampleTrigger()
 {
-    const auto compare = static_cast<uint16_t>(TIM2->CCR4);
+    const auto compare = static_cast<uint16_t>(board::timer.Instance->CCR4);
     const uint16_t elapsed = elapsedSince(compare);
     // Bei verspätetem IRQ den nächsten Compare auf demselben Abtastraster setzen.
     uint32_t nextCompare = compare + sampleInterval_us;
     if (elapsed >= sampleInterval_us - maxCompareLatency_us)
         nextCompare += ((elapsed + maxCompareLatency_us) / sampleInterval_us) * sampleInterval_us;
-    TIM2->CCR4 = static_cast<uint16_t>(nextCompare);
+    board::timer.Instance->CCR4 = static_cast<uint16_t>(nextCompare);
 
     if (elapsed > maxCompareLatency_us)
     {
@@ -121,7 +120,7 @@ void ControlUnit::onTrackSampleTrigger()
     }
 
     const RailLevel level =
-        HAL_GPIO_ReadPin(CARERRA_DATA_GPIO_Port, CARERRA_DATA_Pin) == GPIO_PIN_SET
+        HAL_GPIO_ReadPin(board::railPort(), board::railPin) == GPIO_PIN_SET
             ? RailLevel::HIGH
             : RailLevel::LOW;
     currentSensor_.onSampleTrigger(level);
@@ -129,7 +128,7 @@ void ControlUnit::onTrackSampleTrigger()
 
 bool ControlUnit::startRailSignal()
 {
-    // Bei OFF ist CC1 gesperrt. Die Vorbereitung darf CC4 und USART2 nicht blockieren.
+    // Bei OFF ist CC1 gesperrt. Die Vorbereitung darf CC4 und MOXA nicht blockieren.
     if (rail_.state() != RailPowerState::OFF)
         return rail_.state() == RailPowerState::ON;
 
@@ -156,9 +155,9 @@ bool ControlUnit::startRailSignal()
 
         // Alle Signalpegel beginnen auf demselben Halbbitraster. CH4 misst
         // sampleOffset_us nach diesem Rasterpunkt.
-        TIM2->CCR1 = static_cast<uint16_t>(TIM2->CCR4 - sampleOffset_us + sampleInterval_us);
-        __HAL_TIM_CLEAR_FLAG(&htim2, TIM_FLAG_CC1);
-        __HAL_TIM_ENABLE_IT(&htim2, TIM_IT_CC1);
+        board::timer.Instance->CCR1 = static_cast<uint16_t>(board::timer.Instance->CCR4 - sampleOffset_us + sampleInterval_us);
+        __HAL_TIM_CLEAR_FLAG(&board::timer, TIM_FLAG_CC1);
+        __HAL_TIM_ENABLE_IT(&board::timer, TIM_IT_CC1);
     }
 
     const bool enabled = rail_.state() == RailPowerState::ON;
@@ -168,7 +167,7 @@ bool ControlUnit::startRailSignal()
 
 void ControlUnit::stopRailSignal()
 {
-    __HAL_TIM_DISABLE_IT(&htim2, TIM_IT_CC1);
+    __HAL_TIM_DISABLE_IT(&board::timer, TIM_IT_CC1);
 }
 
 void ControlUnit::tick()

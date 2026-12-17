@@ -1,6 +1,6 @@
 #pragma once
 #include <stdint.h>
-#include "stm32l0xx_hal.h"
+#include "PlatformHal.h"
 
 class RailShortCircuitDetector
 {

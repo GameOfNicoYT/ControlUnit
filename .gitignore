@@ -24,6 +24,9 @@ full_debug_*.csv
 # Lokale Editor- und IDE-Daten
 .vscode/*
 !.vscode/settings.json
+!.vscode/launch.json
+/tmp/pdfs/v2proof*.png
+/tmp/pdfs/v2brief.py
 .idea/
 *.code-workspace
 *.swp
@@ -41,6 +44,6 @@ desktop.ini
 *.ioc.bak
 *.ioc.old
 
-# Alte Kopien im Projektstamm; aktuell ist source/libraries/core/
+# Alte Kopien im Projektstamm; aktuell ist source/hardware/V1/
 /ControlUnit.ioc
 /cmake/

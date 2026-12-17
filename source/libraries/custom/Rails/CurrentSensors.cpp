@@ -1,5 +1,5 @@
 #include "CurrentSensors.h"
-#include "adc.h"
+#include "Board.h"
 
 namespace
 {
@@ -29,18 +29,18 @@ HAL_StatusTypeDef CurrentSensor::init()
     pendingTrackLevelValid_ = false;
 
     // HAL kalibriert den ADC vor dem Start der Messungen.
-    if (HAL_ADCEx_Calibration_Start(&hadc, ADC_SINGLE_ENDED) != HAL_OK)
+    if (board::calibrate() != HAL_OK)
         return HAL_ERROR;
 
     activeSensor = this;
     // HAL startet den ADC mit zyklischem DMA fuer zwei 16-Bit-Werte.
-    if (HAL_ADC_Start_DMA(&hadc, reinterpret_cast<uint32_t *>(adcBuffer_), 2) != HAL_OK)
+    if (HAL_ADC_Start_DMA(&board::adc, reinterpret_cast<uint32_t *>(adcBuffer_), 2) != HAL_OK)
     {
         activeSensor = nullptr;
         return HAL_ERROR;
     }
-    // TIM2 läuft noch nicht. Erst nach beiden Kanälen ist die Probe vollständig.
-    __HAL_DMA_DISABLE_IT(hadc.DMA_Handle, DMA_IT_HT);
+    // Der Bahntimer läuft noch nicht. Erst nach beiden Kanälen ist die Probe vollständig.
+    __HAL_DMA_DISABLE_IT(board::adc.DMA_Handle, DMA_IT_HT);
     return HAL_OK;
 }
 
@@ -163,7 +163,7 @@ void CurrentSensor::onDmaComplete()
     // DMA aktualisiert den Puffer unabhängig vom Prozessor.
     const volatile uint16_t *samples = adcBuffer_;
     updateSupply(samples[0]);
-    // ADC_IN1 / PA1 ist Bahn; ohne passenden Trigger-Pegel keine gueltige Probe.
+    // Der zweite DMA-Wert ist Bahn; ohne passenden Trigger-Pegel keine gueltige Probe.
     if (hasLevel)
         updateTrack(samples[1], level);
     else
@@ -180,12 +180,12 @@ void CurrentSensor::onAdcError()
 extern "C" void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *adc)
 {
     // HAL meldet eine vollstaendige DMA-Sequenz mit beiden Kanaelen.
-    if (adc == &hadc && activeSensor != nullptr)
+    if (adc == &board::adc && activeSensor != nullptr)
         activeSensor->onDmaComplete();
 }
 
 extern "C" void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *adc)
 {
-    if (adc == &hadc && activeSensor != nullptr)
+    if (adc == &board::adc && activeSensor != nullptr)
         activeSensor->onAdcError();
 }

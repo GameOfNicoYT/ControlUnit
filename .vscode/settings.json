@@ -1,3 +1,8 @@
 {
-  "cmake.sourceDirectory": "${workspaceFolder}/source/libraries/core"
+  "cmake.sourceDirectory": "${workspaceFolder}/source/hardware/V2",
+  "cmake.useCMakePresets": "always",
+  "C_Cpp.default.compileCommands": [
+    "${workspaceFolder}/build/V2/Debug/compile_commands.json",
+    "${workspaceFolder}/build/V1/Debug/compile_commands.json"
+  ]
 }

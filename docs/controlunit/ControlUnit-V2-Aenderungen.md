@@ -23,7 +23,7 @@ Am Gleis zeigten sich steile steigende und abgerundete fallende Flanken. Die Auf
 
 Die folgenden Seiten unterscheiden die geforderte Funktion von möglichen Schaltungslösungen. Eine Halbbrücke ist ein Kandidat für den aktiven Entladepfad. Separate Treiberfreigabe, schnelle Hardwareabschaltung und ein geschützter Empfängerzweig sind Empfehlungen für den V2-Entwurf. Bestehende Schutzfunktionen bleiben erhalten.
 
-Die Referenzbezeichnungen beziehen sich auf `CarerraController_V1/Controller.kicad_pcb`. Maßgeblich für die Firmware ist `source/libraries/core/ControlUnit.ioc`. Die Sollschaltung der V1 und die tatsächliche Bestückung sind getrennt zu prüfen. Die Messdaten stehen in `UART-Fehleranalyse.md`, Abschnitt „Direkter Vergleich mit und ohne Radlast“.
+Die Referenzbezeichnungen beziehen sich auf `CarerraController_V1/Controller.kicad_pcb`. Maßgeblich für die Firmware ist `source/hardware/V1/ControlUnit.ioc`. Die Sollschaltung der V1 und die tatsächliche Bestückung sind getrennt zu prüfen. Die Messdaten stehen in `UART-Fehleranalyse.md`, Abschnitt „Direkter Vergleich mit und ohne Radlast“.
 
 > Das Board darf erst nach Prüfung der offenen Anschlussdaten, des Strombudgets und der Schutzlogik zur Fertigung freigegeben werden. Seite 8 enthält die Prüfliste.
 

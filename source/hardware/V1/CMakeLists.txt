@@ -20,17 +20,4 @@ message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 
 add_executable(${CMAKE_PROJECT_NAME})
 add_subdirectory(cmake/stm32cubemx)
-add_subdirectory(../custom ${CMAKE_CURRENT_BINARY_DIR}/custom)
-
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../app/ControlUnit.cpp
-)
-
-target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../app
-)
-
-target_link_libraries(${CMAKE_PROJECT_NAME}
-    stm32cubemx
-    controlunit_custom
-)
+add_subdirectory(../../app ${CMAKE_CURRENT_BINARY_DIR}/app)

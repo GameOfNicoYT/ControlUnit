@@ -21,7 +21,7 @@ Die [Konfiguration](../../source/app/ControlUnit.cpp) rechnet mit je 10 mΩ (R01
 
 | Baustein | Zuständigkeit | Iststand |
 | --- | --- | --- |
-| source/libraries/core | CubeMX, HAL, Startup, CMake und generierte Peripherie. | Vorhanden. |
+| source/hardware/V1 | CubeMX, HAL, Startup, CMake und generierte Peripherie. | Vorhanden. |
 | RailPowerLowLevel | PA8 schreiben, Ausgang freigeben und bei Sperre LOW erzwingen. | Implementiert. |
 | RailPower | OFF, ON, SHORT_CIRCUIT, FAULT und COMMUNICATION_TIMEOUT. Verwendet RailPowerLowLevel. Freigabe, Sperre, Fehlerquittierung. | Implementiert. |
 | CurrentSensor in CurrentSensors.h/.cpp | ADC-Rohwerte in mA umrechnen; Bahnprobe und Pegel zum Messzeitpunkt zusammenhalten. Keine Fehlerentscheidung. | ADC- und DMA-Verarbeitung implementiert. |

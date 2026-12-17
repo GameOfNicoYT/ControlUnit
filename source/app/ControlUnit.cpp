@@ -1,8 +1,7 @@
 #include "ControlUnit.h"
 #include "ControlUnitController.h"
 #include "Communication/UartTransport.h"
-#include "main.h"
-#include "usart.h"
+#include "Board.h"
 
 namespace
 {
@@ -16,7 +15,7 @@ namespace
         20    // Anzahl nötiger Überschreitungen
     };
 
-    UartTransport uartTransport{huart2};
+    UartTransport uartTransport{board::moxa};
     ControlUnit controlUnit{config, uartTransport};
     MoxaWords request{};
     MoxaFrameEncoder reply;
@@ -52,7 +51,7 @@ void ControlUnit_Init(void)
     if (controlUnit.init() != HAL_OK)
         Error_Handler();
 
-    HAL_NVIC_SetPriority(USART2_IRQn, 2, 0);
+    HAL_NVIC_SetPriority(board::moxaIrq, 2, 0);
     uartTransport.init();
 }
 
@@ -64,33 +63,49 @@ void ControlUnit_Tick(void)
         controlUnit.tickDebug();
 
     uartTransport.tick();
+#if defined(STM32G070xx)
+    static auto displayed = RailPowerState::OFF;
+    const auto state = controlUnit.railState();
+    if (displayed != state)
+    {
+        displayed = state;
+        const bool active = state == RailPowerState::ON;
+        const bool fault = !active && state != RailPowerState::OFF;
+        HAL_GPIO_WritePin(LED_RAIL_GPIO_Port, LED_RAIL_Pin, active ? GPIO_PIN_SET : GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(LED_FAULT_GPIO_Port, LED_FAULT_Pin, fault ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    }
+#endif
 }
 
+#if defined(STM32G070xx)
+extern "C" void TIM3_IRQHandler(void)
+#else
 extern "C" void TIM2_IRQHandler(void)
+#endif
 {
     controlUnit.onRailTimerInterrupt();
 }
 
 extern "C" void HAL_UART_RxCpltCallback(UART_HandleTypeDef *uart)
 {
-    if (uart == &huart2)
+    if (uart == &board::moxa)
         uartTransport.onReceiveComplete();
 }
 
 extern "C" void HAL_UART_TxCpltCallback(UART_HandleTypeDef *uart)
 {
-    if (uart == &huart2)
+    if (uart == &board::moxa)
         uartTransport.onTransmitComplete();
 }
 
 extern "C" void HAL_UART_AbortTransmitCpltCallback(UART_HandleTypeDef *uart)
 {
-    if (uart == &huart2)
+    if (uart == &board::moxa)
         uartTransport.onAbortTransmitComplete();
 }
 
 extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart)
 {
-    if (uart == &huart2)
+    if (uart == &board::moxa)
         uartTransport.onError();
 }

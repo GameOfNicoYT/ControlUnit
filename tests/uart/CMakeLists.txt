@@ -3,7 +3,8 @@ project(ControlUnitUartTests LANGUAGES CXX)
 
 enable_testing()
 
-set(transport_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../source/libraries/custom/Communication")
+set(custom_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../source/libraries/custom")
+set(transport_dir "${custom_dir}/Communication")
 set(crypto_dir "${transport_dir}/../Crypto")
 set(moxa_sources
     "${transport_dir}/UartTransport.cpp"
@@ -12,15 +13,13 @@ set(moxa_sources
     "${crypto_dir}/Crypto.cpp"
 )
 add_executable(uart_transport_test UartTransportTest.cpp ${moxa_sources})
-target_include_directories(uart_transport_test PRIVATE fakes "${transport_dir}" "${crypto_dir}")
+target_include_directories(uart_transport_test PRIVATE fakes "${custom_dir}" "${transport_dir}" "${crypto_dir}")
 target_compile_features(uart_transport_test PRIVATE cxx_std_17)
 
 add_test(NAME uart-transport COMMAND uart_transport_test)
 
 set(app_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../source/app")
-set(custom_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../source/libraries/custom")
-set(core_inc "${CMAKE_CURRENT_SOURCE_DIR}/../../source/libraries/core/Core/Inc")
-add_executable(uart_rail_integration_test
+set(integration_sources
     UartRailIntegrationTest.cpp
     "${app_dir}/ControlUnit.cpp"
     "${custom_dir}/ControlUnit.cpp"
@@ -32,11 +31,21 @@ add_executable(uart_rail_integration_test
     "${custom_dir}/Rails/CurrentSensors.cpp"
     "${custom_dir}/Rails/RailShortCircuitDetector.cpp"
 )
-target_include_directories(uart_rail_integration_test PRIVATE
-    fakes "${app_dir}" "${custom_dir}" "${core_inc}" "${crypto_dir}"
-)
-target_compile_features(uart_rail_integration_test PRIVATE cxx_std_17)
+function(add_integration_target target board)
+    add_executable(${target} ${integration_sources})
+    target_include_directories(${target} PRIVATE
+        fakes "${app_dir}" "${custom_dir}" "${crypto_dir}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../source/hardware/${board}/Core/Inc"
+    )
+    target_compile_features(${target} PRIVATE cxx_std_17)
+endfunction()
 
+add_integration_target(uart_rail_integration_test V1)
+add_integration_target(uart_rail_v2_test V2)
+target_compile_definitions(uart_rail_v2_test PRIVATE STM32G070xx)
+add_test(NAME uart-rail-v2 COMMAND uart_rail_v2_test)
 add_test(NAME uart-rail-integration COMMAND uart_rail_integration_test)
 add_test(NAME uart-rail-live-control COMMAND uart_rail_integration_test --live-control)
 add_test(NAME uart-rail-current-loss COMMAND uart_rail_integration_test --current-loss)
+add_test(NAME uart-rail-v2-live-control COMMAND uart_rail_v2_test --live-control)
+add_test(NAME uart-rail-v2-current-loss COMMAND uart_rail_v2_test --current-loss)

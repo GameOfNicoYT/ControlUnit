@@ -12,7 +12,14 @@ permissions:
 
 jobs:
   firmware:
-    name: STM32 Debug build
+    name: STM32 ${{ matrix.board }} Debug build
+    strategy:
+      matrix:
+        include:
+          - board: V1
+            target: ControlUnit
+          - board: V2
+            target: V2
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -30,18 +37,18 @@ jobs:
       - name: Build firmware
         run: |
           arm-none-eabi-g++ --version
-          cmake --preset Debug -S source/libraries/core
-          cmake --build build/Debug
-          test -s build/Debug/ControlUnit.elf
-          test -s build/Debug/ControlUnit.map
+          cmake --preset Debug -S source/hardware/${{ matrix.board }}
+          cmake --build build/${{ matrix.board }}/Debug
+          test -s build/${{ matrix.board }}/Debug/${{ matrix.target }}.elf
+          test -s build/${{ matrix.board }}/Debug/${{ matrix.target }}.map
 
       - name: Upload firmware and linker map
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: ControlUnit-Debug
+          name: ${{ matrix.target }}-Debug
           path: |
-            build/Debug/ControlUnit.elf
-            build/Debug/ControlUnit.map
+            build/${{ matrix.board }}/Debug/${{ matrix.target }}.elf
+            build/${{ matrix.board }}/Debug/${{ matrix.target }}.map
           if-no-files-found: error
 
   uart-tests:
