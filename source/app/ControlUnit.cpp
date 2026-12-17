@@ -15,18 +15,34 @@ namespace
         20    // Anzahl nötiger Überschreitungen
     };
 
-    UartTransport uartTransport{board::moxa};
-    ControlUnit controlUnit{config, uartTransport};
+    UartTransport moxa{board::moxa};
+#ifdef CONTROLUNIT_SEPARATE_DEBUG
+    TXQueue debugTx{board::debug};
+#else
+    TXQueue &debugTx = moxa.transmitter();
+#endif
+    ControlUnit controlUnit{config, moxa, debugTx};
     MoxaWords request{};
     MoxaFrameEncoder reply;
     uint8_t requestIndex = 0;
     TxPriority replyPriority = TxPriority::NORMAL;
 
+    TXQueue *transmitterFor(UART_HandleTypeDef *uart)
+    {
+        if (uart == &board::moxa)
+            return &moxa.transmitter();
+#ifdef CONTROLUNIT_SEPARATE_DEBUG
+        if (uart == &board::debug)
+            return &debugTx;
+#endif
+        return nullptr;
+    }
+
     bool processRequest()
     {
         if (requestIndex == request.count)
         {
-            if (!uartTransport.tryReceiveFrame(request))
+            if (!moxa.tryReceiveFrame(request))
                 return false;
 
             requestIndex = 0;
@@ -41,7 +57,7 @@ namespace
         reply.append(controlUnit.handleCommand(command));
 
         if (requestIndex == request.count)
-            uartTransport.sendFrame(reply, replyPriority);
+            moxa.sendFrame(reply, replyPriority);
         return true;
     }
 }
@@ -51,8 +67,11 @@ void ControlUnit_Init(void)
     if (controlUnit.init() != HAL_OK)
         Error_Handler();
 
+#ifdef CONTROLUNIT_DEBUG_USART1
+    ControlUnit_DebugUartInit();
+#endif
     HAL_NVIC_SetPriority(board::moxaIrq, 2, 0);
-    uartTransport.init();
+    moxa.init();
 }
 
 void ControlUnit_Tick(void)
@@ -62,7 +81,10 @@ void ControlUnit_Tick(void)
     if (!processRequest())
         controlUnit.tickDebug();
 
-    uartTransport.tick();
+    moxa.tick();
+#ifdef CONTROLUNIT_SEPARATE_DEBUG
+    debugTx.tick();
+#endif
 #if defined(STM32G070xx)
     static auto displayed = RailPowerState::OFF;
     const auto state = controlUnit.railState();
@@ -89,23 +111,27 @@ extern "C" void TIM2_IRQHandler(void)
 extern "C" void HAL_UART_RxCpltCallback(UART_HandleTypeDef *uart)
 {
     if (uart == &board::moxa)
-        uartTransport.onReceiveComplete();
+        moxa.onReceiveComplete();
 }
 
 extern "C" void HAL_UART_TxCpltCallback(UART_HandleTypeDef *uart)
 {
-    if (uart == &board::moxa)
-        uartTransport.onTransmitComplete();
+    if (auto *tx = transmitterFor(uart))
+        tx->onTxComplete();
 }
 
 extern "C" void HAL_UART_AbortTransmitCpltCallback(UART_HandleTypeDef *uart)
 {
-    if (uart == &board::moxa)
-        uartTransport.onAbortTransmitComplete();
+    if (auto *tx = transmitterFor(uart))
+        tx->onAbortComplete();
 }
 
 extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef *uart)
 {
     if (uart == &board::moxa)
-        uartTransport.onError();
+        moxa.onError();
+#ifdef CONTROLUNIT_SEPARATE_DEBUG
+    else if (uart == &board::debug)
+        debugTx.onUartError(HAL_UART_GetError(uart));
+#endif
 }

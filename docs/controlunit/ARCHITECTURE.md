@@ -4,7 +4,7 @@
 
 Die STM32L071-ControlUnit sendet das digitale Carrera-Signal an die Bahn, überwacht parallel den Bahn- und Versorgungsstrom und liest Daten eines Wireless-Receivers. Ein erkannter Bahn-Kurzschluss soll den Ausgang unmittelbar sperren und den Fehler bis zur bewussten Quittierung speichern. Eigene Anwendungsklassen werden in C++ geschrieben; CubeMX/HAL initialisiert die STM32-Peripherie.
 
-## Hardware-Signale
+## Hardware-Signale der V1
 
 | Signal | Pin | Aufgabe |
 | --- | --- | --- |
@@ -14,6 +14,7 @@ Die STM32L071-ControlUnit sendet das digitale Carrera-Signal an die Bahn, überw
 | WIRELESS_CLK | PA6 / Ausgang | Takt zum Wireless-Receiver. |
 | WIRELESS_DATA | PA7 / Eingang | Daten vom Wireless-Receiver. |
 | MOXA_TX / MOXA_RX | PA2 / PA3 | Serielle externe Verbindung. |
+| DEBUG_TX (V1 optional) | PA9 / USART1_TX (AF4) | Binärer Debug-Ausgang. |
 
 Die [Konfiguration](../../source/app/ControlUnit.cpp) rechnet mit je 10 mΩ (R010), Verstärkung 50 und 3,3 V ADC-Referenz. IC5 misst R27 und IC6 misst R24 jeweils einzeln. R010 wurde für die Bahn bestätigt. Die Bestückung des Versorgungskanals und beider INA180A2 folgt der V1-Stückliste. Stromkalibrierung und zulässige Abschaltzeit der Endstufe am Board prüfen.
 
@@ -45,15 +46,20 @@ Das generierte main.c initialisiert GPIO, ADC, USART2 und TIM2, ruft danach Cont
 6. RailPower::resetFault() setzt den gespeicherten Fehler zurück auf OFF und schaltet nicht selbst ein. Wiederanlauf umfasst auch Detector-Reset und eine bewusste erneute Freigabe.
 7. Wireless-Daten steuern später die Anwendung; Protokoll und Zuordnung zur Signalerzeugung müssen noch beschrieben werden.
 
-## USART2-Kommunikation über den Moxa
+## UART-Kommunikation über den Moxa
 
-Der Moxa überträgt Bytes zwischen Ethernet und der seriellen Schnittstelle. USART2 arbeitet mit 115200 Baud und 8N1. Befehle, Antworten und Debugdaten verwenden denselben Frame aus SOF, Länge, Nutzdaten und CRC. Byte-Stuffing hält die Startmarkierung im Datenstrom eindeutig. Das Wire-Format steht in [MOXA.md](MOXA.md).
+Der Moxa überträgt Bytes zwischen Ethernet und der seriellen Schnittstelle. Die Verbindung arbeitet mit 115200 Baud und 8N1. Befehle, Antworten und Debugdaten verwenden denselben Frame aus SOF, Länge, Nutzdaten und CRC. Byte-Stuffing hält die Startmarkierung im Datenstrom eindeutig. Das Wire-Format steht in [MOXA.md](MOXA.md).
 
-Die Anwendung bindet genau einen `UartTransport` an `huart2`. Der Transport besitzt die TXQueue, und `DevMode` benutzt dieselbe Instanz über eine Referenz. Der USART2-Interrupt legt RX-Bytes in einen Ringpuffer und aktiviert den nächsten Empfang. Ein markierter Datenverlust oder eine Bytepause verhindert, dass der Decoder Daten über diese Lücke hinweg zusammensetzt.
+Auf V1 verwendet MOXA USART2. Debug teilt diesen Port, außer beim Preset `Debug-SeparateUART`.
+Auf V2 verwendet MOXA USART1 mit DMA1 Kanal 2. Debug verwendet USART2 mit DMA1 Kanal 4 und eigener TXQueue, außer beim Preset `Debug-SharedUART`. Die Debug-Interrupts laufen auf Priorität 3. Die [Presets](../../README.md#moxa-und-debug-ausgabe) bestimmen den Ausgabekanal.
 
-`ControlUnit_Tick()` prüft zuerst den Betriebs-Heartbeat und die Bahnprobe. Die Hauptschleife verarbeitet je Durchlauf höchstens 16 RX-Bytes und ein Befehlswort. Sie reicht nur Wörter aus einem vollständigen, CRC-geprüften Frame an `ControlUnit::handleCommand()` weiter. Die Antwort entsteht schrittweise und wird als ganzer Frame in die TXQueue kopiert. Debugdaten laufen über dieselbe Queue.
+Der MOXA-Interrupt legt RX-Bytes in einen Ringpuffer und aktiviert den nächsten Empfang. Ein markierter Datenverlust oder eine Bytepause verhindert, dass der Decoder Daten über diese Lücke hinweg zusammensetzt.
 
-USART2-TX verwendet DMA1 Channel 4 im Normalmodus. Die Anwendung gibt einen TX-Puffer erst nach dem UART-Abschluss oder dem bestätigten TX-Abbruch frei. USART2 und TX-DMA laufen mit NVIC-Priorität 2. TIM2 und ADC-DMA behalten ihre höheren Prioritäten. Die Bahnüberwachung und Abschaltung laufen auch weiter, wenn UART-Empfang oder Versand ausfallen.
+`ControlUnit_Tick()` prüft zuerst den Betriebs-Heartbeat und die Bahnprobe. Die Hauptschleife verarbeitet je Durchlauf höchstens 16 RX-Bytes und ein Befehlswort. Sie reicht nur Wörter aus einem vollständigen, CRC-geprüften Frame an `ControlUnit::handleCommand()` weiter. Die Antwort entsteht schrittweise und wird als ganzer Frame in die TXQueue kopiert. DevMode sendet über die beim Build ausgewählte Queue.
+
+Auf V1 verwendet USART2-TX DMA1 Channel 4 im Normalmodus. Die Anwendung gibt einen TX-Puffer erst nach dem UART-Abschluss oder dem bestätigten TX-Abbruch frei. USART2 und TX-DMA laufen mit NVIC-Priorität 2. TIM2 und ADC-DMA behalten ihre höheren Prioritäten. Die Bahnüberwachung und Abschaltung laufen auch weiter, wenn UART-Empfang oder Versand ausfallen.
+
+Für V1 mit getrennter Ausgabe initialisiert `source/app/DebugUart.c` USART1 als reinen TX-Ausgang mit 115200 Baud und 8N1. USART1-TX nutzt DMA1 Channel 2, Request 3. Der USART1- und der zugehörige DMA-Interrupt haben NVIC-Priorität 3.
 
 Der Betriebs-Heartbeat der SPS wird alle 250 ms erwartet. Nach dem ersten Heartbeat sperrt der STM32 den Bahnausgang, wenn 1000 ms ohne weiteren Heartbeat vergehen. Statusabfragen aktualisieren den Watchdog nicht.
 

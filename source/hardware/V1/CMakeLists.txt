@@ -18,6 +18,13 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 project(${CMAKE_PROJECT_NAME} LANGUAGES C CXX ASM)
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 
+option(CONTROLUNIT_DEBUG_USART1 "Send debug frames on USART1 (V1 PA9)" OFF)
+
 add_executable(${CMAKE_PROJECT_NAME})
 add_subdirectory(cmake/stm32cubemx)
 add_subdirectory(../../app ${CMAKE_CURRENT_BINARY_DIR}/app)
+
+if(CONTROLUNIT_DEBUG_USART1)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE ../../app/DebugUart.c)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE CONTROLUNIT_DEBUG_USART1 CONTROLUNIT_SEPARATE_DEBUG)
+endif()

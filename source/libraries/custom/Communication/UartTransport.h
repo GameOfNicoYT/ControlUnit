@@ -17,6 +17,7 @@ public:
     void onReceiveComplete();
     void onTransmitComplete() { txQueue_.onTxComplete(); }
     void onAbortTransmitComplete() { txQueue_.onAbortComplete(); }
+    TXQueue &transmitter() { return txQueue_; }
     void onError();
 
     uint32_t receivedFrames() const { return decoder_.validFrames(); }

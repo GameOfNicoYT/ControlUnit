@@ -51,8 +51,28 @@ Die aktuelle Pinbelegung weicht damit vom früheren PCB-Entwurf ab.
 | SPI | Display SPI1 mit PA4 als CS, SD SPI2 mit PB12 als CS. Beide CS starten HIGH. Display 8 MHz, SD zunächst 250 kHz |
 | Weitere Anschlüsse | USART2 an PA2/PA3 für Debug, Wireless an PB14/PB15, Lüfterfreigabe an PC10 |
 
-IR-Decodierung, Wireless-Protokoll, Display, SD-Dateisystem, separater Debug-Datenstrom
+IR-Decodierung, Wireless-Protokoll, Display, SD-Dateisystem
 und Lüfterregelung sind noch nicht implementiert. Die Peripherie ist vorbereitet.
+
+## MOXA und Debug-Ausgabe
+
+| Board | Preset | MOXA | Debug |
+| --- | --- | --- | --- |
+| V1 | Debug, Release | USART2 (PA2/PA3) | zusammen mit MOXA |
+| V1 | Debug-SeparateUART | USART2 (PA2/PA3) | USART1 TX (PA9) |
+| V2 | Debug, Release | USART1 (PC4/PC5) | USART2 TX (PA2) |
+| V2 | Debug-SharedUART | USART1 (PC4/PC5) | zusammen mit MOXA |
+
+Alle Ausgaben verwenden 115200 Baud, 8N1. Der Debugmodus wird per MOXA-Befehl aktiviert.
+Die Antwort geht immer an MOXA. Bei getrennter Ausgabe gehen nur die asynchronen
+[Debugframes](docs/controlunit/MOXA.md) an den zweiten Anschluss.
+
+Für das Ein-Port-Skript `live_control.py` auf V2 die gemeinsame Variante bauen.
+
+```sh
+cmake --preset Debug-SharedUART -S source/hardware/V2
+cmake --build build/V2/Debug-SharedUART
+```
 
 ## Automatische Builds und Tests
 
