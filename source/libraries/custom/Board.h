@@ -7,11 +7,15 @@ extern "C" {
 extern TIM_HandleTypeDef htim3;
 extern ADC_HandleTypeDef hadc1;
 extern UART_HandleTypeDef huart1;
+extern UART_HandleTypeDef huart2;
 }
 #else
 #include "tim.h"
 #include "adc.h"
 #include "usart.h"
+#ifdef CONTROLUNIT_DEBUG_USART1
+#include "DebugUart.h"
+#endif
 #endif
 
 namespace board
@@ -20,6 +24,7 @@ namespace board
 inline auto &timer = htim3;
 inline auto &adc = hadc1;
 inline auto &moxa = huart1;
+inline auto &debug = huart2;
 constexpr auto timerIrq = TIM3_IRQn;
 constexpr auto moxaIrq = USART1_IRQn;
 constexpr auto apbDividerMask = RCC_CFGR_PPRE;
@@ -32,6 +37,9 @@ inline auto calibrate() { return HAL_ADCEx_Calibration_Start(&adc); }
 inline auto &timer = htim2;
 inline auto &adc = hadc;
 inline auto &moxa = huart2;
+#ifdef CONTROLUNIT_DEBUG_USART1
+inline auto &debug = huart1;
+#endif
 constexpr auto timerIrq = TIM2_IRQn;
 constexpr auto moxaIrq = USART2_IRQn;
 constexpr auto apbDividerMask = RCC_CFGR_PPRE1;

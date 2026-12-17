@@ -70,3 +70,8 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 
     # Add user defined libraries
 )
+
+option(CONTROLUNIT_SEPARATE_DEBUG "Route debug frames to USART2 instead of MOXA" ON)
+if(CONTROLUNIT_SEPARATE_DEBUG)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE CONTROLUNIT_SEPARATE_DEBUG)
+endif()

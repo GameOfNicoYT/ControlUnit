@@ -18,6 +18,11 @@
             }
         },
         {
+            "name": "Debug-SharedUART",
+            "inherits": "Debug",
+            "cacheVariables": { "CONTROLUNIT_SEPARATE_DEBUG": "OFF" }
+        },
+        {
             "name": "Release",
             "inherits": "default",
             "cacheVariables": {
@@ -26,6 +31,10 @@
         }
     ],
     "buildPresets": [
+        {
+            "name": "Debug-SharedUART",
+            "configurePreset": "Debug-SharedUART"
+        },
         {
             "name": "Debug",
             "configurePreset": "Debug"

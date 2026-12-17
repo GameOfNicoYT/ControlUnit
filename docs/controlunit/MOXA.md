@@ -4,7 +4,7 @@ This document defines the binary protocol between the PLC and the STM32 ControlU
 
 ## Transport frame
 
-All commands, replies, and debug messages use this binary format over USART2 at 115200 baud, 8N1, without flow control.
+Commands and replies use USART2 on V1 and USART1 on V2 at 115200 baud, 8N1, without flow control. V1 shares the MOXA link by default. V2 sends debug frames over USART2 by default. See the [build presets](../../README.md#moxa-und-debug-ausgabe) for alternatives.
 
 | Field | Size | Description |
 | --- | ---: | --- |
@@ -95,7 +95,7 @@ Encoder test vectors include `0xA55A` → `A5 5A 02 7D 85 7D 7A BB C8` for stuff
 
 ## Debug responses
 
-A validated ControlUnit-to-PLC frame with first word in `0xF000–0xFFFF` contains asynchronous debug data. Handle or skip it while waiting for the reply to a request. In the PLC-to-ControlUnit direction, `0xF000` and `0xFFFF` remain ordinary command words.
+A validated ControlUnit output frame with first word in `0xF000–0xFFFF` contains asynchronous debug data. On the shared MOXA port, handle or skip it while waiting for a reply. With the dedicated debug port, send the same Developer Mode commands and read their acknowledgments on MOXA. In the PLC-to-ControlUnit direction, `0xF000` and `0xFFFF` remain ordinary command words.
 
 ### Partial debug
 
@@ -140,7 +140,7 @@ Approximately every 100 ms, the ControlUnit sends a snapshot in a single frame o
 | `0xFEZZ 0xHHHH` | Extended ID `ZZ`, 16-bit value. |
 | `0xFFFF` | End of snapshot. |
 
-Standard IDs are `0x0–0xD`. `0xE` and `0xF` are reserved. Extended IDs are `0x00–0xFE`. `0xFEFF` is reserved. The ID definitions are in `Communication/DevMode.h`.
+Standard IDs are `0x0–0xD`. `0xE` and `0xF` are reserved. Extended IDs are `0x00–0xFE`. `0xFEFF` is reserved. The ID definitions are in `Communication/DevMode.h`. The UART frame and error counters describe the MOXA link. `DEBUG_DROP_COUNT` describes the queue used to send debug frames.
 
 Both modes report rail power state, stored fault code, current when available, uptime in seconds derived from the HAL tick, and the low 16 bits of the CRC error count. Rail power state uses the firmware enum (`00` OFF, `01` ON, `F0` fault, `F1` heartbeat timeout, `FF` short circuit). Current values are in mA. The rail reading uses a recent HIGH sample. Full debug also reports RX/TX frame counts, UART errors and debug drops, plus the low 16 bits of framing and receive timeout counters.
 
@@ -158,4 +158,6 @@ Recover from a lost byte or failed CRC by scanning to the next valid frame. Afte
 
 The PLC and test scripts must wrap each request in the new frame format and validate and unstuff each response before inspecting its words. Legacy raw 2-byte messages are incompatible. Clients written against earlier firmware should also accept `0x30FF` for successful car commands, fault reset, and entry into error mode. `tests/rail/drive_test.py` already implements the new framing and skips debug while waiting for command replies.
 
-USART2 uses PA2/PA3 and the existing interrupt for byte-wise RX and final TX completion. TX uses DMA1 Channel 4, request 4, normal mode, byte transfers, memory increment, fixed peripheral address, and low DMA priority. USART2 and the DMA1 Channel 4/5/6/7 interrupt use NVIC priority 2. The firmware installs TX DMA in the HAL user-code sections of `usart.c` and `stm32l0xx_it.c`, so the checked-in CubeMX project can be regenerated with its existing USART2 and DMA clock configuration. To migrate TX DMA into the CubeMX generator later, configure the same channel and IRQ there and remove the matching user-code definitions in the same change.
+On V1, USART2 uses PA2/PA3 and the existing interrupt for byte-wise RX and final TX completion. TX uses DMA1 Channel 4, request 4, normal mode, byte transfers, memory increment, fixed peripheral address, and low DMA priority. USART2 and the DMA1 Channel 4/5/6/7 interrupt use NVIC priority 2. The firmware installs TX DMA in the HAL user-code sections of `usart.c` and `stm32l0xx_it.c`, so the checked-in CubeMX project can be regenerated with its existing USART2 and DMA clock configuration. To migrate TX DMA into the CubeMX generator later, configure the same channel and IRQ there and remove the matching user-code definitions in the same change.
+
+On V2, MOXA uses USART1 on PC4/PC5 with DMA1 channel 2 for TX. Dedicated debug uses USART2 TX on PA2 with DMA1 channel 4. CubeMX configures both channels.

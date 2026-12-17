@@ -11,8 +11,9 @@
 #include <vector>
 
 extern "C" void HAL_UART_RxCpltCallback(UART_HandleTypeDef *handle);
-extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef *handle);
 extern "C" void HAL_UART_TxCpltCallback(UART_HandleTypeDef *handle);
+extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef *handle);
+extern "C" void HAL_UART_AbortTransmitCpltCallback(UART_HandleTypeDef *handle);
 extern "C" void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *handle);
 #ifdef STM32G070xx
 extern "C" void TIM3_IRQHandler();
@@ -28,9 +29,22 @@ TIM_TypeDef timer{};
 uint32_t now_us = 0;
 uint32_t interruptMask = 0;
 uint8_t *rx = nullptr;
-const uint8_t *tx = nullptr;
-uint16_t txSize = 0;
-bool txBusy = false;
+struct TxCapture
+{
+    UART_HandleTypeDef &uart;
+    const uint8_t *data = nullptr;
+    uint16_t size = 0;
+    bool busy = false;
+};
+
+TxCapture moxaTx{board::moxa};
+#ifdef CONTROLUNIT_SEPARATE_DEBUG
+TxCapture debugTx{board::debug};
+DMA_HandleTypeDef debugDma{};
+unsigned debugAborts = 0;
+#else
+TxCapture &debugTx = moxaTx;
+#endif
 uint16_t testTrackAdc = 0;
 uint16_t testSupplyAdc = 0;
 bool dmaCompletes = true;
@@ -117,18 +131,18 @@ void feed(const std::vector<uint16_t> &words, bool corrupt = false, int overrunA
     }
 }
 
-std::vector<uint16_t> readReply()
+std::vector<uint16_t> readReply(TxCapture &wire = moxaTx)
 {
-    require(tx != nullptr, "No UART reply");
+    require(wire.data != nullptr, "No UART reply on the expected port");
     MoxaFrameDecoder decoder;
     MoxaWords response{};
-    for (uint16_t index = 0; index < txSize; ++index)
+    for (uint16_t index = 0; index < wire.size; ++index)
     {
-        const bool valid = decoder.push(tx[index], response);
-        require(valid == (index == txSize - 1), "UART reply was not exactly one complete frame");
+        const bool valid = decoder.push(wire.data[index], response);
+        require(valid == (index == wire.size - 1), "UART reply was not exactly one complete frame");
     }
-    tx = nullptr;
-    HAL_UART_TxCpltCallback(&board::moxa);
+    wire.data = nullptr;
+    HAL_UART_TxCpltCallback(&wire.uart);
     return {response.words, response.words + response.count};
 }
 
@@ -228,7 +242,7 @@ void testLiveControl()
     runUntilUs(start + 48000, overload);
     testTrackAdc = 1861;
     runUntilUs(start + 110000, overload);
-    const auto window = readReply();
+    const auto window = readReply(debugTx);
     const std::vector<uint16_t> pair{0xFE11, 4095, 0xFE20, 1861, 0xFE29, 6600, 0xFE2A, 2999};
     require(std::search(window.begin(), window.end(), pair.begin(), pair.end()) != window.end(),
             "ADC raw codes and processed currents must match");
@@ -253,7 +267,7 @@ void testLiveControl()
     testTrackAdc = 0;
     testSupplyAdc = 8;
     runUntilUs(start + 210000, overload);
-    const auto fault = readReply();
+    const auto fault = readReply(debugTx);
     const std::vector<uint16_t> tripPair{0xFE11, 1000, 0xFE20, 1862, 0xFE29, 1611, 0xFE2A, 3001};
     require(std::search(fault.begin(), fault.end(), tripPair.begin(), tripPair.end()) != fault.end(),
             "The trip sample was overwritten by a disabled-rail sample");
@@ -262,7 +276,7 @@ void testLiveControl()
             fault.end() - samples == 9 && samples[1] >= 20 && samples[1] < 60 && samples[7] == 3001,
             "Full debug lost the trip or failed to reset the sample window");
     runUntilUs(start + 310000, overload);
-    const auto off = readReply();
+    const auto off = readReply(debugTx);
     const std::vector<uint16_t> offPair{0xFE11, 8, 0xFE20, 0, 0xFE29, 12, 0xFE2A, 0};
     require(std::search(off.begin(), off.end(), offPair.begin(), offPair.end()) != off.end(),
             "ADC diagnostics must refresh at rail OFF, including zero readings");
@@ -276,6 +290,11 @@ GPIO_TypeDef indicators{};
 GPIO_TypeDef *const GPIOD = &indicators;
 GPIO_TypeDef *const GPIOB = &gpio;
 UART_HandleTypeDef huart1{&uartDma};
+#ifdef CONTROLUNIT_SEPARATE_DEBUG
+UART_HandleTypeDef huart2{&debugDma};
+#else
+UART_HandleTypeDef huart2{};
+#endif
 ADC_HandleTypeDef hadc1{&adcDma};
 TIM_HandleTypeDef htim3{{63, UINT16_MAX}, &timer};
 uint32_t HAL_RCC_GetPCLK1Freq() { return 64000000; }
@@ -285,6 +304,13 @@ HAL_StatusTypeDef HAL_ADCEx_Calibration_Start(ADC_HandleTypeDef *, uint32_t) { r
 GPIO_TypeDef *const GPIOA = &gpio;
 TIM_TypeDef *const TIM2 = &timer;
 UART_HandleTypeDef huart2{&uartDma};
+#ifdef CONTROLUNIT_SEPARATE_DEBUG
+UART_HandleTypeDef huart1;
+void ControlUnit_DebugUartInit()
+{
+    huart1.hdmatx = &debugDma;
+}
+#endif
 ADC_HandleTypeDef hadc{&adcDma};
 TIM_HandleTypeDef htim2{{15, UINT16_MAX}, &timer};
 
@@ -355,17 +381,34 @@ HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *handle, uint8_t *data,
 
 HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *handle, const uint8_t *data, uint16_t size)
 {
-    if (handle != &board::moxa || size < 7 || tx != nullptr)
+    if (handle != &moxaTx.uart && handle != &debugTx.uart)
         return HAL_ERROR;
-    if (txBusy)
+    TxCapture &wire = handle == &moxaTx.uart ? moxaTx : debugTx;
+    if (size < 7 || wire.data != nullptr)
+        return HAL_ERROR;
+    if (wire.busy)
         return HAL_BUSY;
-    tx = data;
-    txSize = size;
+    wire.data = data;
+    wire.size = size;
     return HAL_OK;
 }
 
 uint32_t HAL_UART_GetError(UART_HandleTypeDef *handle) { return handle->ErrorCode; }
-HAL_StatusTypeDef HAL_UART_AbortTransmit_IT(UART_HandleTypeDef *) { return HAL_ERROR; }
+HAL_StatusTypeDef HAL_UART_AbortTransmit_IT(UART_HandleTypeDef *handle)
+{
+#ifdef CONTROLUNIT_SEPARATE_DEBUG
+    if (handle == &board::debug)
+    {
+        ++debugAborts;
+        debugTx.data = nullptr;
+        HAL_UART_AbortTransmitCpltCallback(handle);
+        return HAL_OK;
+    }
+#else
+    (void)handle;
+#endif
+    return HAL_ERROR;
+}
 
 void testCurrentConversion()
 {
@@ -476,15 +519,15 @@ int main(int argc, char **argv)
     sendWord(0x0000, 0x3000);
     feed({0xFFFF}, true);
     ControlUnit_Tick();
-    require(tx == nullptr, "Corrupted command received a reply");
+    require(moxaTx.data == nullptr, "Corrupted command received a reply");
     sendWord(0x1000, 0x4000);
     sendWord(0x2001, 0x3003);
     sendWord(0xA351, 0x3003);
     feed({0x0100, 0x2001, 0x1000});
     ControlUnit_Tick();
-    require(tx == nullptr, "Batch replied before handling all words");
+    require(moxaTx.data == nullptr, "Batch replied before handling all words");
     ControlUnit_Tick();
-    require(tx == nullptr, "Batch replied before handling all words");
+    require(moxaTx.data == nullptr, "Batch replied before handling all words");
     ControlUnit_Tick();
     require(readReply() == std::vector<uint16_t>{0x3000, 0x3000, 0x4001},
             "Batch response did not preserve command order");
@@ -510,7 +553,7 @@ int main(int argc, char **argv)
     // One damaged keepalive must neither refresh the watchdog nor stall the next request.
     feed({0x0100}, false, 3);
     ControlUnit_Tick();
-    require(tx == nullptr && rx != nullptr, "Overrun produced an ACK or left RX disarmed");
+    require(moxaTx.data == nullptr && rx != nullptr, "Overrun produced an ACK or left RX disarmed");
     sendWord(0x1000, 0x4001);
     runUntil(1249, capture);
     sendWord(0x1000, 0x4001);
@@ -532,13 +575,13 @@ int main(int argc, char **argv)
     sendWord(0x1000, 0x4000);
 
     feed(std::vector<uint16_t>(Moxa::maxWordCount, 0x1000));
-    for (unsigned tick = 0; tick < 96 && tx == nullptr; ++tick)
+    for (unsigned tick = 0; tick < 96 && moxaTx.data == nullptr; ++tick)
         ControlUnit_Tick();
     require(readReply() == std::vector<uint16_t>(Moxa::maxWordCount, 0x4000),
             "Maximum-size command batch did not produce a matching reply");
 
     sendWord(0x2001, 0x3000);
-    txBusy = true;
+    moxaTx.busy = true;
     for (unsigned i = 0; i < 16; ++i)
     {
         feed({0x1000});
@@ -548,7 +591,7 @@ int main(int argc, char **argv)
     ControlUnit_Tick();
     require(gpio.levels == 0 && (timer.DIER & TIM_IT_CC1) == 0,
             "A critical shutdown depended on UART availability");
-    txBusy = false;
+    moxaTx.busy = false;
     ControlUnit_Tick();
     require(readReply() == std::vector<uint16_t>{0x30FF}, "Critical reply did not use the reserved slot");
     for (unsigned i = 0; i < 11; ++i)
@@ -561,7 +604,7 @@ int main(int argc, char **argv)
     sendWord(0x2001, 0x3003);
     sendWord(0xF000, 0x30FF);
     sendWord(0x2001, 0x3000);
-    txBusy = true;
+    moxaTx.busy = true;
     feed({0x1000});
     ControlUnit_Tick();
     testTrackAdc = 4095;
@@ -569,7 +612,7 @@ int main(int argc, char **argv)
     runUntil(1375, overload);
     require(gpio.levels == 0 && (timer.DIER & TIM_IT_CC1) == 0,
             "Short circuit did not shut down the rail under UART load");
-    txBusy = false;
+    moxaTx.busy = false;
     ControlUnit_Tick();
     require(readReply() == std::vector<uint16_t>{0x4001}, "Pending TX was lost after HAL_BUSY");
     sendWord(0x1100, 0x4101);
@@ -583,25 +626,31 @@ int main(int argc, char **argv)
     HAL_ADC_ConvCpltCallback(&board::adc);
     now_us += 100;
     ControlUnit_Tick();
-    require(readReply() == std::vector<uint16_t>{0xF200}, "Partial short format is wrong");
+#ifdef CONTROLUNIT_SEPARATE_DEBUG
+    const auto *activeDebug = debugTx.data;
+    require(activeDebug != nullptr && moxaTx.data == nullptr, "Partial debug must use the debug port only");
+    sendWord(0x1000, 0x4000);
+    require(debugTx.data == activeDebug, "MOXA completion released the debug DMA buffer");
+#endif
+    require(readReply(debugTx) == std::vector<uint16_t>{0xF200}, "Partial short format is wrong");
     ControlUnit_Tick();
-    require(readReply() == std::vector<uint16_t>{0xF100}, "Partial fault status is wrong");
+    require(readReply(debugTx) == std::vector<uint16_t>{0xF100}, "Partial fault status is wrong");
     ControlUnit_Tick();
-    const auto current = readReply();
+    const auto current = readReply(debugTx);
     require(current.size() == 2 && current[0] == 0xFF40 && current[1] > 0xFF,
             "Partial long format is wrong");
     ControlUnit_Tick();
-    require(readReply() == std::vector<uint16_t>{0xF701}, "Partial uptime is wrong");
+    require(readReply(debugTx) == std::vector<uint16_t>{0xF701}, "Partial uptime is wrong");
     ControlUnit_Tick();
-    require(readReply() == std::vector<uint16_t>{0xFE60, 1}, "Partial extended format is wrong");
+    require(readReply(debugTx) == std::vector<uint16_t>{0xFE60, 1}, "Partial extended format is wrong");
 
     now_us = 4097000000U;
     sendWord(0xF000, 0x30FF);
     sendWord(0x2AFA, 0x30FF);
     now_us += 100000;
-    for (unsigned tick = 0; tick < 16 && tx == nullptr; ++tick)
+    for (unsigned tick = 0; tick < 16 && debugTx.data == nullptr; ++tick)
         ControlUnit_Tick();
-    const auto full = readReply();
+    const auto full = readReply(debugTx);
     require(full.size() >= 4 && full[0] == 0xFFF2 && full[1] == 0 && full[2] == 0x1000 &&
             full.back() == 0xFFFF, "Full debug sequence was not sent as one frame");
     const std::vector<uint16_t> uptime{0xF700, 0x1001};
@@ -611,5 +660,21 @@ int main(int argc, char **argv)
     sendWord(0x2AFF, 0x30FF);
     now_us += 250000;
     ControlUnit_Tick();
-    require(tx == nullptr, "Developer mode did not stop sending");
+    require(debugTx.data == nullptr && moxaTx.data == nullptr, "Developer mode did not stop sending");
+
+#ifdef CONTROLUNIT_SEPARATE_DEBUG
+    sendWord(0x2A00, 0x30FF);
+    now_us += 250000;
+    ControlUnit_Tick();
+    require(debugTx.data != nullptr, "No debug DMA active for the error test");
+    debugDma.ErrorCode = HAL_DMA_ERROR_TE;
+    board::debug.ErrorCode = HAL_UART_ERROR_DMA;
+    HAL_UART_ErrorCallback(&board::debug);
+    sendWord(0x1000, 0x4000);
+    require(debugAborts == 1 && debugTx.data == nullptr,
+            "Debug DMA error did not abort the debug frame");
+    ControlUnit_Tick();
+    require(readReply(debugTx) == std::vector<uint16_t>{0xF100},
+            "Debug did not resume after the abort callback");
+#endif
 }
