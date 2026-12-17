@@ -1,5 +1,5 @@
 #include "RailPowerLowLevel.h"
-#include "main.h"
+#include "Board.h"
 
 /**
  * @brief  Initialises the RailPowerLowLevel Library.
@@ -11,8 +11,8 @@
  */
 void RailPowerLowLevel::init()
 {
-    // TURN OFF TRACK
-    HAL_GPIO_WritePin(CARERRA_DATA_GPIO_Port, CARERRA_DATA_Pin, GPIO_PIN_RESET);
+    // V2 LOW drives the discharge switch. There is no separate enable.
+    HAL_GPIO_WritePin(board::railPort(), board::railPin, GPIO_PIN_RESET);
     this->enabled_ = false;
 }
 
@@ -27,7 +27,7 @@ void RailPowerLowLevel::init()
 void RailPowerLowLevel::lockOutput()
 {
     this->enabled_ = false;
-    HAL_GPIO_WritePin(CARERRA_DATA_GPIO_Port, CARERRA_DATA_Pin, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(board::railPort(), board::railPin, GPIO_PIN_RESET);
 }
 
 /**
@@ -77,8 +77,8 @@ void RailPowerLowLevel::writeSignalLevel(RailLevel state)
 
     // Writes the Pin
     HAL_GPIO_WritePin(
-        CARERRA_DATA_GPIO_Port,
-        CARERRA_DATA_Pin,
+        board::railPort(),
+        board::railPin,
         this->enabled_ && (state == RailLevel::HIGH) ? GPIO_PIN_SET : GPIO_PIN_RESET);
 
     // Restores the interrupt enabled state

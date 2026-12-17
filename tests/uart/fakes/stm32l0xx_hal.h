@@ -90,7 +90,9 @@ void HAL_NVIC_DisableIRQ(IRQn_Type irq);
 HAL_StatusTypeDef HAL_TIM_OC_Start_IT(TIM_HandleTypeDef *handle, uint32_t channel);
 void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pin, GPIO_PinState level);
 GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *port, uint16_t pin);
+#if !defined(STM32G070xx)
 HAL_StatusTypeDef HAL_ADCEx_Calibration_Start(ADC_HandleTypeDef *handle, uint32_t mode);
+#endif
 HAL_StatusTypeDef HAL_ADC_Start_DMA(ADC_HandleTypeDef *handle, uint32_t *data, uint32_t size);
 uint32_t HAL_UART_GetError(UART_HandleTypeDef *handle);
 

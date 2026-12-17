@@ -1,7 +1,7 @@
 #pragma once
 
 #include "MoxaFrame.h"
-#include "stm32l0xx_hal.h"
+#include "PlatformHal.h"
 #include <cstdint>
 
 enum class TxPriority : uint8_t

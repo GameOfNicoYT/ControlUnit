@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-#include "stm32l0xx_hal.h"
+#include "PlatformHal.h"
 
 #include "Communication/DevMode.h"
 #include "Rails/CurrentSensors.h"
@@ -36,9 +36,9 @@ public:
 
     /**
      * @brief Initialisiert die Bahn im Zustand OFF und startet die Stromüberwachung.
-     * @pre CubeMX hat GPIO, ADC, DMA und TIM2 initialisiert.
-     * @retval HAL_OK Stromsensor und TIM2-Interrupt wurden erfolgreich gestartet.
-     * @retval HAL_ERROR Der Stromsensor oder der Start von TIM2 ist fehlgeschlagen.
+     * @pre CubeMX hat GPIO, ADC, DMA und Bahntimer initialisiert.
+     * @retval HAL_OK Stromsensor und Bahntimer-Interrupt wurden erfolgreich gestartet.
+     * @retval HAL_ERROR Der Stromsensor oder der Start von Bahntimer ist fehlgeschlagen.
      */
     HAL_StatusTypeDef init();
 
@@ -49,8 +49,9 @@ public:
      */
     void tick();
     void tickDebug();
+    RailPowerState railState() const { return rail_.state(); }
 
-    /// @brief Verarbeitet Signal- und Strommess-Compare von TIM2.
+    /// @brief Verarbeitet Signal- und Strommess-Compare von Bahntimer.
     void onRailTimerInterrupt();
 
     /**

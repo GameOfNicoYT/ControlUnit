@@ -2,9 +2,7 @@
 #include "Communication/MoxaFrame.h"
 #include "Rails/CurrentSensors.h"
 #include "Rails/RailShortCircuitDetector.h"
-#include "adc.h"
-#include "tim.h"
-#include "usart.h"
+#include "Board.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -16,7 +14,11 @@ extern "C" void HAL_UART_RxCpltCallback(UART_HandleTypeDef *handle);
 extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef *handle);
 extern "C" void HAL_UART_TxCpltCallback(UART_HandleTypeDef *handle);
 extern "C" void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *handle);
+#ifdef STM32G070xx
+extern "C" void TIM3_IRQHandler();
+#else
 extern "C" void TIM2_IRQHandler();
+#endif
 
 namespace
 {
@@ -106,12 +108,12 @@ void feed(const std::vector<uint16_t> &words, bool corrupt = false, int overrunA
         if (corrupt && index == encoder.size() - 1)
             *rx ^= 1;
         rx = nullptr;
-        huart2.RxState = HAL_UART_STATE_READY;
+        board::moxa.RxState = HAL_UART_STATE_READY;
         if (index == overrunAt)
-            huart2.ErrorCode = HAL_UART_ERROR_ORE;
-        HAL_UART_RxCpltCallback(&huart2);
+            board::moxa.ErrorCode = HAL_UART_ERROR_ORE;
+        HAL_UART_RxCpltCallback(&board::moxa);
         if (index == overrunAt)
-            HAL_UART_ErrorCallback(&huart2);
+            HAL_UART_ErrorCallback(&board::moxa);
     }
 }
 
@@ -126,7 +128,7 @@ std::vector<uint16_t> readReply()
         require(valid == (index == txSize - 1), "UART reply was not exactly one complete frame");
     }
     tx = nullptr;
-    HAL_UART_TxCpltCallback(&huart2);
+    HAL_UART_TxCpltCallback(&board::moxa);
     return {response.words, response.words + response.count};
 }
 
@@ -157,15 +159,19 @@ void runUntilUs(uint32_t end_us, PacketCapture &capture)
         const bool sample = delay == sampleDelay;
         const bool signal = delay == signalDelay;
         timer.SR = (sample ? TIM_FLAG_CC4 : 0) | (signal ? TIM_FLAG_CC1 : 0);
+#ifdef STM32G070xx
+        TIM3_IRQHandler();
+#else
         TIM2_IRQHandler();
+#endif
 
         if (signal)
-            capture.record((gpio.levels & GPIO_PIN_8) != 0, static_cast<uint16_t>(timer.CCR1 - now_us));
+            capture.record((gpio.levels & board::railPin) != 0, static_cast<uint16_t>(timer.CCR1 - now_us));
         if (sample && dmaCompletes)
         {
             adcBuffer[0] = testSupplyAdc;
             adcBuffer[1] = testTrackAdc;
-            HAL_ADC_ConvCpltCallback(&hadc);
+            HAL_ADC_ConvCpltCallback(&board::adc);
         }
         ControlUnit_Tick();
     }
@@ -182,7 +188,7 @@ void runUntil(uint32_t time_ms, PacketCapture &capture)
 void testLiveControl()
 {
     PacketCapture capture;
-    testTrackAdc = 931; // R010, gain 50: 1500 mA after integer conversion
+    testTrackAdc = 1861; // R010, gain 50: 2999 mA after integer conversion
     sendWord(0x0100, 0x3000, &capture);
     sendWord(0x1000, 0x4000, &capture);
     sendWord(0x2001, 0x3000, &capture);
@@ -218,39 +224,42 @@ void testLiveControl()
     sendWord(0x2001, 0x3000, &overload);
     const uint32_t start = now_us;
     runUntilUs(start + 45000, overload);
-    testTrackAdc = 932; // First ADC code above 1500 mA with R010
+    testTrackAdc = 1862; // First ADC code above 3000 mA with R010
     runUntilUs(start + 48000, overload);
-    testTrackAdc = 931;
+    testTrackAdc = 1861;
     runUntilUs(start + 110000, overload);
     const auto window = readReply();
-    const std::vector<uint16_t> pair{0xFE11, 4095, 0xFE20, 931, 0xFE29, 6600, 0xFE2A, 1500};
+    const std::vector<uint16_t> pair{0xFE11, 4095, 0xFE20, 1861, 0xFE29, 6600, 0xFE2A, 2999};
     require(std::search(window.begin(), window.end(), pair.begin(), pair.end()) != window.end(),
             "ADC raw codes and processed currents must match");
     const auto count = std::find(window.begin(), window.end(), 0xFE23);
     require(window.size() >= 12 && window[0] == 0xFFF2 && window[1] == 1 && window.end() - count == 9 &&
             count[1] > 200 && count[1] <= 250 &&
-            count[2] == 0xFE24 && count[3] == 1500 &&
-            count[4] == 0xFE25 && count[5] == 1500 &&
-            count[6] == 0xFE26 && count[7] == 1502 && count[8] == 0xFFFF,
+            count[2] == 0xFE24 && count[3] == 2999 &&
+            count[4] == 0xFE25 && count[5] == 2999 &&
+            count[6] == 0xFE26 && count[7] == 3001 && count[8] == 0xFFFF,
             "Full debug missed a transient between snapshots");
-    testTrackAdc = 932;
+    testTrackAdc = 1862;
     testSupplyAdc = 1000;
     runUntilUs(now_us + 15000, overload);
     require(gpio.levels == 0 && (timer.DIER & TIM_IT_CC1) == 0,
-            "Rail remained active at 1502 mA (R010)");
+            "Rail remained active at 3001 mA (R010)");
     sendWord(0x1000, 0x4002);
     sendWord(0x1100, 0x4101);
+#ifdef STM32G070xx
+    require(GPIOD->levels == LED_FAULT_Pin, "Trip must light FAULT and clear RAIL");
+#endif
     sendWord(0x2001, 0x3003);
     testTrackAdc = 0;
     testSupplyAdc = 8;
     runUntilUs(start + 210000, overload);
     const auto fault = readReply();
-    const std::vector<uint16_t> tripPair{0xFE11, 1000, 0xFE20, 932, 0xFE29, 1611, 0xFE2A, 1502};
+    const std::vector<uint16_t> tripPair{0xFE11, 1000, 0xFE20, 1862, 0xFE29, 1611, 0xFE2A, 3001};
     require(std::search(fault.begin(), fault.end(), tripPair.begin(), tripPair.end()) != fault.end(),
             "The trip sample was overwritten by a disabled-rail sample");
     const auto samples = std::find(fault.begin(), fault.end(), 0xFE23);
     require(fault.size() >= 12 && fault[0] == 0xFFF2 && fault[1] == 0xFF && fault[2] == 0x1001 &&
-            fault.end() - samples == 9 && samples[1] >= 20 && samples[1] < 60 && samples[7] == 1502,
+            fault.end() - samples == 9 && samples[1] >= 20 && samples[1] < 60 && samples[7] == 3001,
             "Full debug lost the trip or failed to reset the sample window");
     runUntilUs(start + 310000, overload);
     const auto off = readReply();
@@ -261,12 +270,26 @@ void testLiveControl()
 }
 }
 
-GPIO_TypeDef *const GPIOA = &gpio;
 RCC_TypeDef *const RCC = &rcc;
+#ifdef STM32G070xx
+GPIO_TypeDef indicators{};
+GPIO_TypeDef *const GPIOD = &indicators;
+GPIO_TypeDef *const GPIOB = &gpio;
+UART_HandleTypeDef huart1{&uartDma};
+ADC_HandleTypeDef hadc1{&adcDma};
+TIM_HandleTypeDef htim3{{63, UINT16_MAX}, &timer};
+uint32_t HAL_RCC_GetPCLK1Freq() { return 64000000; }
+HAL_StatusTypeDef HAL_ADCEx_Calibration_Start(ADC_HandleTypeDef *) { return HAL_OK; }
+#else
+HAL_StatusTypeDef HAL_ADCEx_Calibration_Start(ADC_HandleTypeDef *, uint32_t) { return HAL_OK; }
+GPIO_TypeDef *const GPIOA = &gpio;
 TIM_TypeDef *const TIM2 = &timer;
 UART_HandleTypeDef huart2{&uartDma};
 ADC_HandleTypeDef hadc{&adcDma};
 TIM_HandleTypeDef htim2{{15, UINT16_MAX}, &timer};
+
+uint32_t HAL_RCC_GetPCLK1Freq() { return 16000000; }
+#endif
 
 extern "C" void Error_Handler()
 {
@@ -276,7 +299,6 @@ extern "C" void Error_Handler()
 uint32_t __get_PRIMASK() { return interruptMask; }
 void __disable_irq() { interruptMask = 1; }
 void __set_PRIMASK(uint32_t mask) { interruptMask = mask; }
-uint32_t HAL_RCC_GetPCLK1Freq() { return 16000000; }
 uint32_t HAL_GetTick() { return now_us / 1000; }
 void HAL_NVIC_SetPriority(IRQn_Type, uint32_t, uint32_t) {}
 void HAL_NVIC_ClearPendingIRQ(IRQn_Type) {}
@@ -293,6 +315,12 @@ HAL_StatusTypeDef HAL_TIM_OC_Start_IT(TIM_HandleTypeDef *handle, uint32_t channe
 
 void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pin, GPIO_PinState level)
 {
+#ifdef STM32G070xx
+    require((port == GPIOB && pin == GPIO_PIN_13) ||
+            (port == GPIOD && (pin == GPIO_PIN_8 || pin == GPIO_PIN_9)), "Unexpected V2 output");
+#else
+    require(port == GPIOA && pin == GPIO_PIN_8, "Unexpected V1 output");
+#endif
     if (level == GPIO_PIN_SET)
         port->levels |= pin;
     else
@@ -306,7 +334,6 @@ GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *port, uint16_t pin)
     return (port->levels & pin) != 0 ? GPIO_PIN_SET : GPIO_PIN_RESET;
 }
 
-HAL_StatusTypeDef HAL_ADCEx_Calibration_Start(ADC_HandleTypeDef *, uint32_t) { return HAL_OK; }
 HAL_StatusTypeDef HAL_ADC_Start_DMA(ADC_HandleTypeDef *handle, uint32_t *data, uint32_t size)
 {
     if (size != 2)
@@ -318,7 +345,7 @@ HAL_StatusTypeDef HAL_ADC_Start_DMA(ADC_HandleTypeDef *handle, uint32_t *data, u
 
 HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *handle, uint8_t *data, uint16_t size)
 {
-    if (handle != &huart2 || size != 1 || rx != nullptr)
+    if (handle != &board::moxa || size != 1 || rx != nullptr)
         return HAL_ERROR;
     rx = data;
     handle->RxState = HAL_UART_STATE_BUSY_RX;
@@ -328,7 +355,7 @@ HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *handle, uint8_t *data,
 
 HAL_StatusTypeDef HAL_UART_Transmit_DMA(UART_HandleTypeDef *handle, const uint8_t *data, uint16_t size)
 {
-    if (handle != &huart2 || size < 7 || tx != nullptr)
+    if (handle != &board::moxa || size < 7 || tx != nullptr)
         return HAL_ERROR;
     if (txBusy)
         return HAL_BUSY;
@@ -553,7 +580,7 @@ int main(int argc, char **argv)
     sendWord(0x2A00, 0x30FF);
     runUntilUs(now_us + 249900, startup);
     adcBuffer[0] = 3000;
-    HAL_ADC_ConvCpltCallback(&hadc);
+    HAL_ADC_ConvCpltCallback(&board::adc);
     now_us += 100;
     ControlUnit_Tick();
     require(readReply() == std::vector<uint16_t>{0xF200}, "Partial short format is wrong");

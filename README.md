@@ -5,35 +5,56 @@
 | Pfad | Inhalt |
 | --- | --- |
 | `source/hardware/V1/` | STM32L071CZTx mit CubeMX-Projekt, HAL, Startup, Linkerskript und CMake |
-| `source/hardware/V2/` | Reserviert für das CubeMX-Projekt des STM32G070RBTx |
-| `source/libraries/custom/` | Eigene wiederverwendbare Bibliotheken |
-| `source/app/` | Anwendungscode in C++ (`ControlUnit.cpp`) |
-| `build/V1/` | V1-Builds je Preset |
+| `source/hardware/V2/` | STM32G070RBT6 mit [V2.ioc](source/hardware/V2/V2.ioc), HAL, Startup, Linkerskript und CMake |
+| `source/libraries/custom/` | Gemeinsame C++-Bibliotheken und [Hardwarezuordnung](source/libraries/custom/Board.h) |
+| `source/app/` | Anwendungscode, MOXA und Interrupts |
+| `build/V1/`, `build/V2/` | Getrennte Build-Verzeichnisse je Preset |
 
-CubeMX über `source/hardware/V1/ControlUnit.ioc` öffnen. Änderungen an generierten Dateien nur innerhalb der `USER CODE`-Bereiche machen. `main.c` initialisiert Hardware und ruft danach `ControlUnit_Init()` und in der Hauptschleife `ControlUnit_Tick()` auf. Eigene Logik kommt nach `source/app/`, wiederverwendbare Komponenten nach `source/libraries/custom/`.
+## Firmware bauen
 
-In VS Code den Projektstamm öffnen; CMake Tools verwendet `source/hardware/V1` als Quellverzeichnis. Mit `cmake --preset Debug -S source/hardware/V1` und `cmake --build build/V1/Debug` aus dem Projektstamm bauen. Arm GNU Toolchain und Ninja müssen im PATH verfügbar sein.
+VS Code verwendet V2. Arm GNU Toolchain, CMake und Ninja müssen im PATH liegen.
+Für Release jeweils `Debug` durch `Release` ersetzen.
 
-## V2 in CubeMX anlegen
-
-Für den STM32G070RBTx in CubeMX das Projekt **V2** im übergeordneten Ordner
-`source/hardware` anlegen und als Toolchain **CMake** wählen. Vor dem Generieren
-prüfen, dass die Projektdatei direkt unter `source/hardware/V2/V2.ioc` liegt.
-Git speichert leere Ordner nicht. Bei einem frischen Checkout legt CubeMX den Ordner an.
-
-V1 bleibt das aktive VS-Code- und CI-Ziel. Die beiden Hardwareprojekte haben eigene
-Toolchains und Build-Verzeichnisse. Für V2 später `build/V2/<Preset>` verwenden.
-Nach der Generierung zuerst die G0-Anbindung für Timer, ADC, DMA und Endstufe
-portieren. Die Anwendung benötigt C++17 und wird wie bei V1 nach dem Anlegen des
-Firmware- und des `stm32cubemx`-Targets eingebunden:
-
-```cmake
-add_subdirectory(../../app ${CMAKE_CURRENT_BINARY_DIR}/app)
+```sh
+cmake --preset Debug -S source/hardware/V2
+cmake --build build/V2/Debug
+cmake --preset Debug -S source/hardware/V1
+cmake --build build/V1/Debug
 ```
+
+Änderungen in generierten Dateien nur innerhalb der `USER CODE`-Bereiche vornehmen.
+Die V2-Handles liegen in `main.c`. Die Anwendung übernimmt den TIM3-Handler und
+aktiviert den Interrupt selbst. Keinen weiteren TIM3-Handler generieren.
+
+## V2 und Endstufe
+
+**PB13 ist ein einzelner Push-Pull-Ausgang. HIGH speist die Bahn. LOW zieht sie
+aktiv auf Masse, auch nach der GPIO-Initialisierung, bei Stopp und bei Fehler.**
+Der Status OFF bedeutet bei V2, dass die Firmware keine HIGH-Impulse mehr sendet.
+Es gibt keine separate Freigabe und keinen Zustand mit zwei gesperrten Schaltern.
+Das Verhalten während Reset, die Verriegelung, Totzeit und der Schutz des
+Entladezweigs müssen an der Hardware geprüft werden. PD8 ist nur eine Anzeige.
+Die aktuelle Pinbelegung weicht damit vom früheren PCB-Entwurf ab.
+
+| Funktion | Konfiguration |
+| --- | --- |
+| Takt und Bahn | HSI mit PLL auf 64 MHz, TIM3 mit 1 MHz, CC1 für die 50-µs-Halbbits |
+| Strommessung | CC4 über TRGO, beide Flanken, alle 400 µs mit 20 µs Versatz. ADC1 mit DMA1 Kanal 1, zuerst PB2 (Versorgung), dann PB10 (Bahn) |
+| Messwerte | V1-Werte übernommen. Je 10 mΩ und Verstärkung 50, 3,3 V Referenz, 20 HIGH-Proben über 3000 mA. Vor Betrieb am Aufbau bestätigen |
+| MOXA | USART1 an PC4/PC5, 115200 8N1, RX per Interrupt und TX per DMA1 Kanal 2 |
+| Anzeigen | PWR an PA11, STATUS an PA10 mit 1 Hz, RAIL an PD9 und FAULT an PD8. LEDs als aktiv HIGH angenommen |
+| IR | PC9 und PD0–PD6 als Eingänge ohne Pull, PB3/PB4 als getrennte Reserveausgänge |
+| SPI | Display SPI1 mit PA4 als CS, SD SPI2 mit PB12 als CS. Beide CS starten HIGH. Display 8 MHz, SD zunächst 250 kHz |
+| Weitere Anschlüsse | USART2 an PA2/PA3 für Debug, Wireless an PB14/PB15, Lüfterfreigabe an PC10 |
+
+IR-Decodierung, Wireless-Protokoll, Display, SD-Dateisystem, separater Debug-Datenstrom
+und Lüfterregelung sind noch nicht implementiert. Die Peripherie ist vorbereitet.
 
 ## Automatische Builds und Tests
 
-GitHub Actions baut die Debug-Firmware bei Pushes auf `master` und bei Pull Requests gegen `master`. Im jeweiligen Lauf unter **Actions → ControlUnit CI** enthält das Artefakt **ControlUnit-Debug** die Dateien `ControlUnit.elf` und `ControlUnit.map`. Das Build-Log zeigt die Belegung von Flash und RAM.
+GitHub Actions baut V1 und V2 bei Pushes auf `master` und bei Pull Requests gegen
+`master`. Die Artefakte **ControlUnit-Debug** und **V2-Debug** enthalten ELF und Map.
+Das Build-Log zeigt die Belegung von Flash und RAM.
 
 Der UART-Test verwendet einen simulierten HAL und lässt sich mit einem C++-Compiler lokal ausführen.
 
@@ -97,6 +118,6 @@ Das Skript liest den Fehlergrund im selben Frame unmittelbar vor jedem Keepalive
 
 Das Skript schaltet die Bahn ein und adressiert alle sechs Autos. Nur das Testfahrzeug einsetzen. Bei Stillstand sofort mit Strg+C beenden. Im Arbeitsverzeichnis entsteht `full_debug_<Zeitstempel>.csv`. Die Zeit `host_ms` bezeichnet den Empfang am PC, `requested_speed` die angeforderte Fahrstufe. Leere Felder bedeuten fehlende Messwerte. Die [Full-Debug-Felder](docs/controlunit/MOXA.md#full-debug) liefern etwa alle 100 ms Stromwerte, Bahnzustand und Fehlerzähler. Nach bestätigtem Bahn-Aus liest das Skript noch das letzte Messfenster und beendet Debug. Bei ausbleibender Antwort stoppt es alle weiteren Befehle. In diesem Fall bleibt der Keepalive-Schutz zuständig.
 
-Die verbindliche CubeMX-Datei ist `source/hardware/V1/ControlUnit.ioc`. Die älteren Kopien `ControlUnit.ioc` und `cmake/` im Projektstamm sowie `build/` werden nicht versioniert. `Core/`, `Drivers/`, das Linkerskript, die CMake-Dateien und der eigene C++-Code gehören ins Repository.
+Für V1 gilt `source/hardware/V1/ControlUnit.ioc`. Die älteren Kopien `ControlUnit.ioc` und `cmake/` im Projektstamm sowie `build/` werden nicht versioniert. `Core/`, `Drivers/`, das Linkerskript, die CMake-Dateien und der eigene C++-Code gehören ins Repository.
 
 Der Debug-Build funktioniert. ADC-Timing und Kurzschlussabschaltung sind ohne Hardware nicht vollständig verifiziert.
