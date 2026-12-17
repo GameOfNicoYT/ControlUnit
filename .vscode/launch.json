@@ -1,0 +1,27 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug ControlUnit V2",
+      "type": "cortex-debug",
+      "request": "launch",
+      "servertype": "stlink",
+      "device": "STM32G070RB",
+      "interface": "swd",
+      "cwd": "${workspaceFolder}",
+      "executable": "${workspaceFolder}/build/V2/Debug/V2.elf",
+      "runToEntryPoint": "main"
+    },
+    {
+      "name": "Debug ControlUnit V1",
+      "type": "cortex-debug",
+      "request": "launch",
+      "servertype": "stlink",
+      "device": "STM32L071C2",
+      "interface": "swd",
+      "cwd": "${workspaceFolder}",
+      "executable": "${workspaceFolder}/build/V1/Debug/ControlUnit.elf",
+      "runToEntryPoint": "main"
+    }
+  ]
+}

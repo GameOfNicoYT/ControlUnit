@@ -28,6 +28,10 @@ aktiviert den Interrupt selbst. Keinen weiteren TIM3-Handler generieren.
 
 ## V2 und Endstufe
 
+Der [PCB-Entwurf vom 16.12.2026](output/pdf/ControlUnit-V2-Aenderungsliste.pdf)
+beschreibt die frühere Planung mit PA8 und TRACK_EN. Für die aktuelle Pinbelegung
+gelten die [V2.ioc](source/hardware/V2/V2.ioc) und die folgende Tabelle.
+
 **PB13 ist ein einzelner Push-Pull-Ausgang. HIGH speist die Bahn. LOW zieht sie
 aktiv auf Masse, auch nach der GPIO-Initialisierung, bei Stopp und bei Fehler.**
 Der Status OFF bedeutet bei V2, dass die Firmware keine HIGH-Impulse mehr sendet.
