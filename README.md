@@ -4,14 +4,32 @@
 
 | Pfad | Inhalt |
 | --- | --- |
-| `source/libraries/core/` | STM32CubeMX-Projekt (`ControlUnit.ioc`), generierte `Core/`- und `Drivers/`-Dateien, Startup, Linkerskript und CMake |
+| `source/hardware/V1/` | STM32L071CZTx mit CubeMX-Projekt, HAL, Startup, Linkerskript und CMake |
+| `source/hardware/V2/` | Reserviert für das CubeMX-Projekt des STM32G070RBTx |
 | `source/libraries/custom/` | Eigene wiederverwendbare Bibliotheken |
 | `source/app/` | Anwendungscode in C++ (`ControlUnit.cpp`) |
-| `build/` | Build-Ausgaben |
+| `build/V1/` | V1-Builds je Preset |
 
-CubeMX über `source/libraries/core/ControlUnit.ioc` öffnen. Änderungen an generierten Dateien nur innerhalb der `USER CODE`-Bereiche machen. `main.c` initialisiert Hardware und ruft danach `ControlUnit_Init()` und in der Hauptschleife `ControlUnit_Tick()` auf. Eigene Logik kommt nach `source/app/`, wiederverwendbare Komponenten nach `source/libraries/custom/`.
+CubeMX über `source/hardware/V1/ControlUnit.ioc` öffnen. Änderungen an generierten Dateien nur innerhalb der `USER CODE`-Bereiche machen. `main.c` initialisiert Hardware und ruft danach `ControlUnit_Init()` und in der Hauptschleife `ControlUnit_Tick()` auf. Eigene Logik kommt nach `source/app/`, wiederverwendbare Komponenten nach `source/libraries/custom/`.
 
-In VS Code den Projektstamm öffnen; CMake Tools verwendet `source/libraries/core` als Quellverzeichnis. Mit `cmake --preset Debug -S source/libraries/core` und `cmake --build build/Debug` aus dem Projektstamm bauen. Arm GNU Toolchain und Ninja müssen im PATH verfügbar sein.
+In VS Code den Projektstamm öffnen; CMake Tools verwendet `source/hardware/V1` als Quellverzeichnis. Mit `cmake --preset Debug -S source/hardware/V1` und `cmake --build build/V1/Debug` aus dem Projektstamm bauen. Arm GNU Toolchain und Ninja müssen im PATH verfügbar sein.
+
+## V2 in CubeMX anlegen
+
+Für den STM32G070RBTx in CubeMX das Projekt **V2** im übergeordneten Ordner
+`source/hardware` anlegen und als Toolchain **CMake** wählen. Vor dem Generieren
+prüfen, dass die Projektdatei direkt unter `source/hardware/V2/V2.ioc` liegt.
+Git speichert leere Ordner nicht. Bei einem frischen Checkout legt CubeMX den Ordner an.
+
+V1 bleibt das aktive VS-Code- und CI-Ziel. Die beiden Hardwareprojekte haben eigene
+Toolchains und Build-Verzeichnisse. Für V2 später `build/V2/<Preset>` verwenden.
+Nach der Generierung zuerst die G0-Anbindung für Timer, ADC, DMA und Endstufe
+portieren. Die Anwendung benötigt C++17 und wird wie bei V1 nach dem Anlegen des
+Firmware- und des `stm32cubemx`-Targets eingebunden:
+
+```cmake
+add_subdirectory(../../app ${CMAKE_CURRENT_BINARY_DIR}/app)
+```
 
 ## Automatische Builds und Tests
 
@@ -79,6 +97,6 @@ Das Skript liest den Fehlergrund im selben Frame unmittelbar vor jedem Keepalive
 
 Das Skript schaltet die Bahn ein und adressiert alle sechs Autos. Nur das Testfahrzeug einsetzen. Bei Stillstand sofort mit Strg+C beenden. Im Arbeitsverzeichnis entsteht `full_debug_<Zeitstempel>.csv`. Die Zeit `host_ms` bezeichnet den Empfang am PC, `requested_speed` die angeforderte Fahrstufe. Leere Felder bedeuten fehlende Messwerte. Die [Full-Debug-Felder](docs/controlunit/MOXA.md#full-debug) liefern etwa alle 100 ms Stromwerte, Bahnzustand und Fehlerzähler. Nach bestätigtem Bahn-Aus liest das Skript noch das letzte Messfenster und beendet Debug. Bei ausbleibender Antwort stoppt es alle weiteren Befehle. In diesem Fall bleibt der Keepalive-Schutz zuständig.
 
-Die verbindliche CubeMX-Datei ist `source/libraries/core/ControlUnit.ioc`. Die älteren Kopien `ControlUnit.ioc` und `cmake/` im Projektstamm sowie `build/` werden nicht versioniert. `Core/`, `Drivers/`, das Linkerskript, die CMake-Dateien und der eigene C++-Code gehören ins Repository.
+Die verbindliche CubeMX-Datei ist `source/hardware/V1/ControlUnit.ioc`. Die älteren Kopien `ControlUnit.ioc` und `cmake/` im Projektstamm sowie `build/` werden nicht versioniert. `Core/`, `Drivers/`, das Linkerskript, die CMake-Dateien und der eigene C++-Code gehören ins Repository.
 
 Der Debug-Build funktioniert. ADC-Timing und Kurzschlussabschaltung sind ohne Hardware nicht vollständig verifiziert.

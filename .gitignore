@@ -41,6 +41,6 @@ desktop.ini
 *.ioc.bak
 *.ioc.old
 
-# Alte Kopien im Projektstamm; aktuell ist source/libraries/core/
+# Alte Kopien im Projektstamm; aktuell ist source/hardware/V1/
 /ControlUnit.ioc
 /cmake/

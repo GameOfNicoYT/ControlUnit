@@ -19,7 +19,7 @@ add_test(NAME uart-transport COMMAND uart_transport_test)
 
 set(app_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../source/app")
 set(custom_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../source/libraries/custom")
-set(core_inc "${CMAKE_CURRENT_SOURCE_DIR}/../../source/libraries/core/Core/Inc")
+set(core_inc "${CMAKE_CURRENT_SOURCE_DIR}/../../source/hardware/V1/Core/Inc")
 add_executable(uart_rail_integration_test
     UartRailIntegrationTest.cpp
     "${app_dir}/ControlUnit.cpp"

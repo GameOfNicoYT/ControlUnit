@@ -9,7 +9,7 @@ Lies zuerst ../ARCHITECTURE.md und ../TODO.md; vergleiche dann alle Aussagen mit
 
 ## Architektur einhalten
 
-- CubeMX/HAL unter source/libraries/core lassen; eigene Logik unter source/app und source/libraries/custom/Rails. Generierte Dateien nur in USER CODE-Bereichen erweitern.
+- CubeMX/HAL unter source/hardware/V1 lassen; eigene Logik unter source/app und source/libraries/custom/Rails. Generierte Dateien nur in USER CODE-Bereichen erweitern.
 - RailPowerLowLevel steuert und verriegelt PA8, RailPower besitzt die Zustände OFF/ON/SHORT_CIRCUIT, RailCurrentSensor rechnet ADC-Rohwerte um, RailShortCircuitDetector prüft den Grenzwert, die Anwendung verbindet die Komponenten.
 - PA1 ist Bahnstrom, PA0 Versorgungsstrom. Einem Bahnstromwert den PA8-Zustand **zum Messzeitpunkt** zuordnen. LOW-Phasen nicht als entlastende HIGH-Messung zählen.
 - Bei Fehler PA8 LOW verriegeln; Quittierung und erneute Freigabe getrennt halten. Nebenläufigkeit zwischen Signal- und Fehlerpfad beachten.
